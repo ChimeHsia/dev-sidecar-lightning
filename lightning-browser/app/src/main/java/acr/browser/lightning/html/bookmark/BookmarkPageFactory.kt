@@ -1,6 +1,7 @@
 package acr.browser.lightning.html.bookmark
 
 import acr.browser.lightning.R
+import acr.browser.lightning.compose.pressedOver
 import acr.browser.lightning.compose.toRgbHexString
 import acr.browser.lightning.concurrency.CoroutineDispatchers
 import acr.browser.lightning.constant.FILE
@@ -105,7 +106,10 @@ class BookmarkPageFactory @Inject constructor(
                     "--box-bg: #${colorScheme.surfaceContainer.toRgbHexString()};"
                 ).replace(
                     "--box-txt: {COLOR}",
-                    "--box-txt: #${colorScheme.onSurfaceVariant.toRgbHexString()};"
+                    "--box-txt: #${colorScheme.onSurface.toRgbHexString()};"
+                ).replace(
+                    "--pressed-bg: {COLOR}",
+                    "--pressed-bg: #${colorScheme.pressedOver(colorScheme.surfaceContainer).toRgbHexString()};"
                 )
             }
             body {
@@ -115,7 +119,7 @@ class BookmarkPageFactory @Inject constructor(
                         appendChild(repeatableElement.clone {
                             tag("a") { attr("href", url) }
                             tag("img") { attr("src", iconUrl) }
-                            id("title") { appendText(title) }
+                            id("title") { appendElement("span").text(title) }
                         })
                     }
                 }

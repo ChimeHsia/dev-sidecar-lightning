@@ -16,6 +16,7 @@ import java.util.zip.GZIPOutputStream
 import java.util.zip.InflaterInputStream
 import com.dsha.sidecar.net.http.HeaderTransforms
 import com.dsha.sidecar.net.http.ResponseHeadersResult
+import com.dsha.sidecar.net.proxy.http.isToken
 import com.dsha.sidecar.net.rules.native.*
 
 /**
@@ -61,7 +62,7 @@ class RuleActionExecutor(private val limits: ActionLimits = ActionLimits()) {
         }
         val route = plan.routeOverride
         if (!(route?.host ?: request.host).matches(Regex("[A-Za-z0-9.:%_-]+")) ||
-            request.method.any { it !in 'A'..'Z' }) invalid("request", "Invalid request host/method")
+            !isToken(request.method)) invalid("request", "Invalid request host/method")
         val headers = fromMap(plan.requestHeaders)
         validateHeaders(headers)
         validateRequestFraming(headers)
@@ -72,7 +73,8 @@ class RuleActionExecutor(private val limits: ActionLimits = ActionLimits()) {
             }
         }
         val targetPath = plan.requestPath
-        if (!targetPath.startsWith("/") || targetPath.any { it <= ' ' || it == '\u007f' }) {
+        if (!(targetPath.startsWith("/") || targetPath == "*" && request.method == "OPTIONS") ||
+            targetPath.any { it <= ' ' || it == '\u007f' }) {
             invalid("request.path", "Expected a valid HTTP origin-form request target")
         }
         return RequestExecution.Forward(ResolvedRequest(

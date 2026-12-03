@@ -28,7 +28,6 @@ interface AppComponent {
     }
 
     fun inject(app: BrowserApp)
-
     fun browserComponentBuilder(): BrowserComponent.Builder
 
     fun settingsComponentBuilder(): SettingsComponent.Builder

@@ -1,9 +1,9 @@
 package acr.browser.lightning.settings.licenses
 
-import acr.browser.lightning.concurrency.AppCoroutineScope
 import acr.browser.lightning.concurrency.CoroutineDispatchers
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -15,13 +15,11 @@ import javax.inject.Inject
  */
 class LicensesScreenPresenter(
     private val dependenciesRepository: DependenciesRepository,
-    appCoroutineScope: AppCoroutineScope,
     coroutineDispatchers: CoroutineDispatchers,
 ) : ViewModel() {
 
     class Factory @Inject constructor(
         private val dependenciesRepository: DependenciesRepository,
-        private val appCoroutineScope: AppCoroutineScope,
         private val coroutineDispatchers: CoroutineDispatchers,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -29,7 +27,6 @@ class LicensesScreenPresenter(
             require(modelClass == LicensesScreenPresenter::class.java)
             return LicensesScreenPresenter(
                 dependenciesRepository,
-                appCoroutineScope,
                 coroutineDispatchers,
             ) as T
         }
@@ -43,7 +40,7 @@ class LicensesScreenPresenter(
     val state: StateFlow<LicensesScreenState> = _state
 
     init {
-        appCoroutineScope.launch(coroutineDispatchers.default) {
+        viewModelScope.launch(coroutineDispatchers.default) {
             val allDependencies = dependenciesRepository.readDependencies()
 
             val dependenciesByLicense = allDependencies.groupBy { dependency ->

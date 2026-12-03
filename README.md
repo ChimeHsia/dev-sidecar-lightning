@@ -1,5 +1,10 @@
 # dev-sidecar-lightning
 
+> 当前方向（2026-11-27）：暂缓 Kotlin 网络核心重写，浏览器入口切换为上游
+> [ds-core-go](https://github.com/Blue-Frontier/ds-core-go) 的 gomobile AAR。
+> 构建方法、迁移边界与验证进度见 [Go 接入记录](docs/GO-CORE-INTEGRATION-2026-11-27.md)。
+> 下文 Kotlin 状态和构建测试说明为切换前的历史记录。
+
 把 [docmirror/dev-sidecar](https://github.com/docmirror/dev-sidecar) 的加速能力接入 Android 浏览器。WebView 通过本地代理（优先 127.0.0.1:31181，冲突时递增至 31200）访问网络，由 Kotlin 核心处理 DNS、MITM、SNI、ECH 和规则。
 
 浏览器外壳基于 [Lightning Browser](https://github.com/anthonycr/Lightning-Browser)（MPL-2.0）。当前产品直接运行原生 Kotlin/JVM 核心；APK 不再携带或启动 Node.js。

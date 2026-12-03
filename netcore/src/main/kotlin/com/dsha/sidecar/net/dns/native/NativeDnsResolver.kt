@@ -44,6 +44,7 @@ class NativeDnsResolver(
         val expiresAt: Long,
     ) {
         var identity = Any()
+        val failedAddresses = mutableSetOf<String>()
         val choice = DynamicChoice(query.hostname).apply {
             setBackupList(addresses + query.hostname)
         }
@@ -87,6 +88,7 @@ class NativeDnsResolver(
         hostname: String,
         requestedFamily: NativeDnsFamily? = null,
         destinationPort: Int = 443,
+        forSni: Boolean = false,
     ): CompletableFuture<NativeDnsResult> {
         require(destinationPort in 1..65535) { "Destination port must be in 1..65535" }
         val host = normalizeHost(hostname)
@@ -104,7 +106,7 @@ class NativeDnsResolver(
                     if (allowed) listOf(host) else emptyList(), false,
                 ))
             }
-            val choice = selection.select(host)
+            val choice = selection.select(host, forSni)
             if (choice == null) {
                 return CompletableFuture.completedFuture(NativeDnsResult(
                     host, null, requestedFamily ?: NativeDnsFamily.ANY, destinationPort,
@@ -135,6 +137,11 @@ class NativeDnsResolver(
         return waiter
     }
 
+    internal fun requestFamily(hostname: String, forSni: Boolean = false): NativeDnsFamily {
+        val choice = selection.select(normalizeHost(hostname), forSni) ?: return NativeDnsFamily.ANY
+        return family(choice.family ?: descriptors[choice.providerKey]?.family)
+    }
+
     /** Success/failure applies only to this live cache entry, never a replacement. */
     fun feedback(result: NativeDnsResult, success: Boolean): Boolean = synchronized(monitor) {
         if (closed || result.entryIdentity == null || result.selectedDestination == null) return false
@@ -144,8 +151,23 @@ class NativeDnsResolver(
         )
         val entry = entries[key] ?: return false
         if (entry.identity !== result.entryIdentity) return false
+        if (success) entry.failedAddresses.remove(result.selectedDestination)
+        else entry.failedAddresses.add(result.selectedDestination)
         entry.choice.doCount(result.selectedDestination, !success)
         true
+    }
+
+    fun rankedCandidates(result: NativeDnsResult): List<String> {
+        val provider = result.providerKey?.let(descriptors::get) ?: return result.addresses
+        val failed = synchronized(monitor) {
+            entries[Key(provider.key, result.hostname, result.family, result.destinationPort)]
+                ?.takeIf { it.identity === result.entryIdentity }?.failedAddresses?.toSet().orEmpty()
+        }
+        val addresses = result.addresses
+        val ordered = candidateOrder.order(NativeDnsQuery(provider, result.hostname, result.family),
+            addresses, result.destinationPort).toList()
+        require(ordered.distinct().size == ordered.size && ordered.all { it in addresses })
+        return ordered.sortedBy { it in failed }
     }
 
     /** Explicit retry epoch: restore IP attempts and remove hostname from reset backups. */
@@ -159,6 +181,7 @@ class NativeDnsResolver(
         if (entry.identity !== result.entryIdentity || entry.addresses.isEmpty()) return false
         // DynamicChoice.resetChoice excludes hostname; append it to preserve fallback.
         entry.choice.resetChoice(entry.query.hostname)
+        entry.failedAddresses.clear()
         entry.choice.setBackupList(entry.addresses + entry.query.hostname)
         entry.identity = Any()
         true

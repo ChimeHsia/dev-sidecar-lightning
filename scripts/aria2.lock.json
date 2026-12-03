@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/devgianlu/aria2-android",
+  "revision": "cc955066157e587c8bb09816901f61227e80e82f",
+  "version": "1.37.0",
+  "releaseAsset": "https://api.github.com/repos/devgianlu/aria2-android/releases/assets/290054430",
+  "originalSha256": "dbfd705d437b6fe58a897b83bfafa07cd90972a369269bc2392a29e30fc7389a",
+  "sha256": "1e91023d2a44f299fcc8ebc65b558323a677ba3acdfb893929342d18ddbb1073",
+  "bytes": 7156232,
+  "opensslProvider": {
+    "version": "3.0.0",
+    "repository": "https://github.com/openssl/openssl",
+    "revision": "89cd17a031e022211684eb7eb41190cf1910f9fa",
+    "sourceSha256": "38a784fdc6a2b53b87ab6717fd2df35f3fa11bbfa11b09add0ba9c6c5e86fcd9",
+    "sha256": "256d34586472bcbcf712fef9cd6bd7f500d681fb2042c386f51dad59a4b3807b",
+    "bytes": 3345208,
+    "ndkVersion": "30.0.16248370"
+  },
+  "buildRepository": "https://github.com/devgianlu/aria2-android",
+  "buildRevision": "cc955066157e587c8bb09816901f61227e80e82f",
+  "aria2Revision": "02f2d0d8472b3c38c29b4dba8c75ebd5fdd2899a",
+  "baselineApkBytes": 28220657,
+  "maximumGrowthBytes": 10000000
+}

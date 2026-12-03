@@ -27,9 +27,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -64,6 +64,7 @@ fun DesktopTabs(
     lazyListState: LazyListState,
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         BrowserStatusBar(
@@ -75,7 +76,7 @@ fun DesktopTabs(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            val heightDp = remember { DesktopTabStripHeight + 56.dp }
+            val heightDp = remember { DesktopTabStripHeight + BrowserToolbarHeight }
             val height = with(LocalDensity.current) {
                 remember { heightDp.roundToPx() }
             }
@@ -157,17 +158,17 @@ fun TopTabDesktopNavigationBar(
             .offset {
                 IntOffset(0, offset.intValue)
             }
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(DesktopTabStripHeight)
-                .background(MaterialTheme.colorScheme.surfaceContainer),
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             state = lazyListState,
             verticalAlignment = Alignment.Bottom,
             overscrollEffect = null,
-            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp),
+            contentPadding = PaddingValues(start = 8.dp, top = 6.dp, end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             itemsIndexed(
@@ -177,7 +178,7 @@ fun TopTabDesktopNavigationBar(
             ) { index, tab ->
                 Row(
                     modifier = Modifier
-                        .width(180.dp)
+                        .width(200.dp)
                         .fillMaxHeight()
                         .animateItem(
                             fadeInSpec = null,
@@ -186,9 +187,9 @@ fun TopTabDesktopNavigationBar(
                         .clip(DesktopTabShape)
                         .background(
                             if (tab.isSelected) {
-                                MaterialTheme.colorScheme.surface
-                            } else {
                                 MaterialTheme.colorScheme.surfaceContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
                             }
                         )
                         .combinedClickable(
@@ -219,24 +220,27 @@ fun TopTabDesktopNavigationBar(
                 }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = { presenter.onEvent(BrowserUiEvent.HomeClick) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_home),
-                    contentDescription = stringResource(R.string.home)
-                )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .height(BrowserToolbarRowHeight)
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    shapes = IconButtonDefaults.shapes(),
+                    onClick = { presenter.onEvent(BrowserUiEvent.HomeClick) }
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_home),
+                        contentDescription = stringResource(R.string.home)
+                    )
+                }
+                BrowserSearchBar(browserViewState, presenter, suggestionsModel)
+                BrowserOverflowMenu(presenter, browserViewState)
             }
-            BrowserSearchBar(browserViewState, presenter, suggestionsModel)
-            BrowserOverflowMenu(presenter, browserViewState)
-        }
-        Box(
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            BrowserProgressIndicator(browserViewState)
-            HorizontalDivider()
+            BrowserProgressIndicator(browserViewState, Modifier.align(Alignment.BottomCenter))
         }
     }
 }

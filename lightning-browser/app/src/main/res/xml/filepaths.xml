@@ -2,4 +2,5 @@
 <paths>
     <external-path name="share" path="/" />
     <external-path name="external_files" path="."/>
+    <files-path name="fast_download_fallback" path="fast-downloads/" />
 </paths>

@@ -8,6 +8,7 @@ import acr.browser.lightning.browser.BrowserViewState
 import acr.browser.lightning.browser.compose.LetterImage
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,13 +18,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -37,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -61,18 +66,18 @@ fun BookmarksBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         sheetState = sheetState,
-        dragHandle = {},
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         onDismissRequest = { presenter.onEvent(BrowserUiEvent.BookmarkDrawerMoved(isOpen = false)) }
     ) {
         Row(
             modifier = Modifier
-                .height(64.dp)
+                .height(56.dp)
+                .padding(horizontal = 12.dp)
                 .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                modifier = Modifier
-                    .size(56.dp),
+                shapes = IconButtonDefaults.shapes(),
                 onClick = { presenter.onEvent(BrowserUiEvent.BookmarkMenuClick) }) {
                 Icon(
                     painter = if (browserViewState.isRootFolder) {
@@ -80,15 +85,18 @@ fun BookmarksBottomSheet(
                     } else {
                         painterResource(R.drawable.ic_action_back)
                     },
-                    contentDescription = "test"
+                    contentDescription = null
                 )
             }
             Text(
+                modifier = Modifier.padding(start = 8.dp),
                 text = stringResource(R.string.action_bookmarks),
                 style = MaterialTheme.typography.titleLarge
             )
         }
-        LazyColumn {
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        ) {
             itemsIndexed(
                 items = browserViewState.bookmarks,
                 contentType = { _, item -> item.icon is BrowserViewState.BookmarkListItem.Icon.Folder },
@@ -100,21 +108,21 @@ fun BookmarksBottomSheet(
                             fadeInSpec = null,
                             fadeOutSpec = null
                         )
+                        .clip(MaterialTheme.shapes.small)
                         .combinedClickable(
                             onClick = { presenter.onEvent(BrowserUiEvent.BookmarkClick(index)) },
                             onLongClick = { presenter.onEvent(BrowserUiEvent.BookmarkLongClick(index)) }
                         )
-                        .height(56.dp),
+                        .height(56.dp)
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     when (val icon = bookmark.icon) {
                         BrowserViewState.BookmarkListItem.Icon.Folder -> Icon(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .padding(horizontal = 16.dp),
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             painter = painterResource(R.drawable.ic_folder),
-                            contentDescription = "test"
+                            contentDescription = null
                         )
 
                         is BrowserViewState.BookmarkListItem.Icon.Image -> {
@@ -134,17 +142,17 @@ fun BookmarksBottomSheet(
                                 placeholder = placeholder,
                                 fallback = placeholder,
                                 error = placeholder,
-                                contentDescription = "test",
+                                contentDescription = null,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
-                                    .size(56.dp)
-                                    .padding(horizontal = 16.dp),
+                                    .size(24.dp)
+                                    .clip(MaterialTheme.shapes.extraSmall),
                             )
                         }
                     }
                     Text(
                         modifier = Modifier
-                            .padding(end = 16.dp)
+                            .padding(start = 16.dp)
                             .fillMaxWidth()
                             .weight(1f, false),
                         style = MaterialTheme.typography.bodyLarge,
@@ -174,7 +182,6 @@ fun BookmarkAddOrEditSheet(
 
     ModalBottomSheet(
         onDismissRequest = { presenter.onEvent(BrowserUiEvent.DialogDismissed) },
-        dragHandle = {},
         sheetState = sheetState
     ) {
         Row(
@@ -267,6 +274,7 @@ fun BookmarkAddOrEditSheet(
         ) {
             if (!edit) {
                 Button(
+                    shapes = ButtonDefaults.shapes(),
                     modifier = Modifier
                         .padding(end = 16.dp),
                     onClick = {
@@ -281,6 +289,7 @@ fun BookmarkAddOrEditSheet(
                 }
             }
             Button(
+                shapes = ButtonDefaults.shapes(),
                 modifier = Modifier
                     .padding(end = 16.dp),
                 onClick = {
@@ -313,7 +322,6 @@ fun BookmarkFolderRenameSheet(
 
     ModalBottomSheet(
         onDismissRequest = { presenter.onEvent(BrowserUiEvent.DialogDismissed) },
-        dragHandle = {},
         sheetState = sheetState
     ) {
         Row(
@@ -339,6 +347,7 @@ fun BookmarkFolderRenameSheet(
             horizontalArrangement = Arrangement.End
         ) {
             Button(
+                shapes = ButtonDefaults.shapes(),
                 modifier = Modifier
                     .padding(end = 16.dp),
                 onClick = {

@@ -22,6 +22,8 @@ class DefaultDependenciesRepository @Inject constructor(
     @OptIn(ExperimentalSerializationApi::class)
     override suspend fun readDependencies(): List<OpenSourceDependency> =
         withContext(coroutineDispatchers.io) {
-            Json.decodeFromStream(serializer, assetManager.open("licensee/artifacts.json"))
+            assetManager.open("licensee/artifacts.json").use {
+                Json.decodeFromStream(serializer, it)
+            }
         }
 }

@@ -154,6 +154,8 @@ interface BrowserContract {
          */
         fun download(pendingDownload: PendingDownload)
 
+        fun openDownloads()
+
         /**
          * Move the browser to the background without terminating the session.
          */

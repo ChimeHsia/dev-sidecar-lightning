@@ -1,4 +1,6 @@
 import app.cash.licensee.SpdxId
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -14,8 +16,31 @@ plugins {
 
 val prepareNativeAssets = tasks.register<Sync>("prepareNativeAssets") {
     from(layout.projectDirectory.dir("src/main/assets"))
+    from(layout.projectDirectory.dir("../go-core/libs/assets"))
     exclude("node-libs.zip", "nodejs-project.zip", "cacert.pem")
     into(layout.buildDirectory.dir("generated/native-assets"))
+}
+
+val verifyAria2 = tasks.register("verifyAria2") {
+    val binary = layout.projectDirectory.file("../download-engine/jniLibs/arm64-v8a/libaria2c.so")
+    val provider = layout.projectDirectory.file("../download-engine/jniLibs/arm64-v8a/libcrypto_legacy.so")
+    val lock = layout.projectDirectory.file("../../scripts/aria2.lock.json")
+    inputs.files(binary, provider, lock)
+    doLast {
+        val pin = JsonSlurper().parseText(lock.asFile.readText()) as Map<*, *>
+        check(binary.asFile.isFile) { "Run scripts/prepare-aria2.ps1 before building" }
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(binary.asFile.readBytes()).joinToString("") { "%02x".format(it) }
+        check(hash == pin["sha256"]) {
+            "aria2 binary does not match the pinned upstream build"
+        }
+        check(provider.asFile.isFile) { "Run scripts/build-aria2-openssl.sh before building" }
+        val providerHash = MessageDigest.getInstance("SHA-256")
+            .digest(provider.asFile.readBytes()).joinToString("") { "%02x".format(it) }
+        check(providerHash == (pin["opensslProvider"] as Map<*, *>)["sha256"]) {
+            "OpenSSL legacy provider does not match the pinned build"
+        }
+    }
 }
 
 android {
@@ -37,6 +62,7 @@ android {
             assets.directories.clear()
             assets.directories.add(layout.buildDirectory.dir("generated/native-assets").get().asFile.absolutePath)
             jniLibs.directories.clear()
+            jniLibs.directories.add(layout.projectDirectory.dir("../download-engine/jniLibs").asFile.absolutePath)
         }
         create("lightningPlus").apply {
             setRoot("src/LightningPlus")
@@ -75,7 +101,7 @@ android {
             enableAndroidTestCoverage = false
 
             ndk {
-                // Conscrypt 的设备验收以 arm64 为发布目标。
+                // The upstream Go AAR is built for arm64.
                 abiFilters.add("arm64-v8a")
             }
         }
@@ -100,6 +126,11 @@ android {
         }
     }
     packaging {
+        jniLibs {
+            useLegacyPackaging = true // Android must extract the executable into nativeLibraryDir.
+            keepDebugSymbols += "**/libaria2c.so" // Already stripped by the pinned upstream build.
+            keepDebugSymbols += "**/libcrypto_legacy.so"
+        }
         resources {
             excludes += listOf(".readme", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
         }
@@ -137,7 +168,7 @@ android {
     }
 }
 
-tasks.named("preBuild") { dependsOn(prepareNativeAssets) }
+tasks.named("preBuild") { dependsOn(prepareNativeAssets, verifyAria2) }
 
 androidComponents {
     onVariants(selector().all()) { variant ->
@@ -146,7 +177,7 @@ androidComponents {
 }
 
 dependencies {
-    implementation(project(":native-core"))
+    implementation(project(path = ":go-core", configuration = "default"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     val robolectric = "4.17"
     val mezzanineVersion = "2.5.0"
@@ -168,7 +199,7 @@ dependencies {
     implementation("androidx.compose.animation:animation-core")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.foundation:foundation-layout")
-    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3:1.5.0-rc01")
     implementation("androidx.compose.runtime:runtime")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-geometry")
@@ -251,5 +282,8 @@ licensee {
 
 kotlin {
     jvmToolchain(21)
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        optIn.add("androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
+    }
 }

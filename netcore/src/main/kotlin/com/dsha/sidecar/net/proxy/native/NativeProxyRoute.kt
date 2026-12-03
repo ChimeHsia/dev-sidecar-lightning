@@ -43,9 +43,16 @@ data class NativeProxyRoute(
     val socketOutcome: (NativeSocketOutcome) -> Unit = {},
     /** Explicit trusted proxy rules may choose an HTTP origin behind a downstream HTTPS connection. */
     val permitsPlaintext: Boolean = false,
+    val readTimeoutMillis: Int? = null,
+    val alternatives: List<NativeProxyRoute> = emptyList(),
+    val poolIdentity: Any? = null,
+    val requestFailure: () -> Unit = {},
+    val failedAddresses: () -> Set<String> = { emptySet() },
 ) {
     init {
         require(!destination.isUnresolved && destination.port in 1..65535)
+        require(readTimeoutMillis == null || readTimeoutMillis > 0)
+        require(alternatives.size <= 31 && alternatives.all { it.alternatives.isEmpty() })
     }
 }
 

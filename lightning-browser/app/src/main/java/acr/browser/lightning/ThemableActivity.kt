@@ -5,6 +5,8 @@ import acr.browser.lightning.compose.isDark
 import acr.browser.lightning.compose.styleRes
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Build
+import android.view.View
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -30,6 +32,21 @@ abstract class ThemableActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep Compose and WebView on the display's interactive refresh rate. In particular,
+        // opening a popup should not inherit Chromium's idle frame-rate vote.
+        @Suppress("DEPRECATION")
+        val display = windowManager.defaultDisplay
+        val currentMode = display.mode
+        val refreshRate = display.supportedModes
+            .filter {
+                it.physicalWidth == currentMode.physicalWidth &&
+                    it.physicalHeight == currentMode.physicalHeight
+            }
+            .maxOfOrNull { it.refreshRate } ?: currentMode.refreshRate
+        window.attributes = window.attributes.apply { preferredRefreshRate = refreshRate }
+        if (Build.VERSION.SDK_INT >= 36) {
+            window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+        }
         enableEdgeToEdge()
         lifecycleScope.launch {
             val systemDarkTheme =

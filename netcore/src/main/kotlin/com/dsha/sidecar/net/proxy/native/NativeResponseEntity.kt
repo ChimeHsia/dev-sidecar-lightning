@@ -11,6 +11,7 @@ import java.io.OutputStream
 /** Synchronous, single-use access to exactly one dechunked entity; no socket or downstream sink. */
 fun interface NativeResponseEntity {
     fun read(maximumBytes: Int): ByteArray
+    fun readIfFits(maximumBytes: Int): ByteArray? = null
 }
 
 class NativePreparedResponse(val head: Http1ResponseHead, body: ByteArray) {
@@ -27,6 +28,15 @@ internal class NativeResponseEntityReader(
         private set
     var complete = false
         private set
+
+    override fun readIfFits(maximumBytes: Int): ByteArray? {
+        check(!consumed) { "Response entity already consumed" }
+        if (maximumBodyBytes == 0L) return null
+        val bytes = reader.readBodyIfFits(minOf(maximumBytes.toLong(), maximumBodyBytes).toInt()) ?: return null
+        consumed = true
+        complete = true
+        return bytes
+    }
 
     override fun read(maximumBytes: Int): ByteArray {
         check(!consumed) { "Response entity already consumed" }

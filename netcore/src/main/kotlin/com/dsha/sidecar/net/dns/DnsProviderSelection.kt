@@ -46,7 +46,7 @@ class DnsProviderSelection(
         return if (name.isNullOrEmpty()) null else bindings[name]
     }
 
-    fun select(hostname: String): DnsProviderChoice? {
+    fun select(hostname: String, forSni: Boolean = false): DnsProviderChoice? {
         val isEch = isEchDomain(hostname)
         if (isNat64Domain(hostname)) return choice("Nat64")
         if (!isEch || !isEchIgnorePreSetIp(hostname)) {
@@ -54,7 +54,7 @@ class DnsProviderSelection(
         }
         if (isEch) getEchProviderKey()?.let { return DnsProviderChoice(it) }
         val data = mappingMatcher.match(hostname)
-        if (!DnsProviderJson.truthy(data)) return null
+        if (!DnsProviderJson.truthy(data)) return if (forSni && !isEch) choice("ForSNI") else null
         val conf = DnsProviderJson.objectRequired(data, "mapping entry")
         val name = DnsProviderJson.text(conf["dnsName"], "dnsName") ?: return null
         val key = if (name == "usa" && bindings["usa"] == null && bindings["cloudflare"] != null) {

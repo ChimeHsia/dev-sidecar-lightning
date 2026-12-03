@@ -23,6 +23,7 @@ internal class NativeUpload(
     executor: ExecutorService,
     waitForContinue: Boolean,
     onFinished: () -> Unit,
+    onProgress: () -> Unit = {},
 ) {
     val bodyComplete = AtomicBoolean()
     val failure = AtomicReference<IOException?>()
@@ -40,6 +41,7 @@ internal class NativeUpload(
                     if (cancelled.get()) throw UploadCancelled()
                     try {
                         write()
+                        onProgress()
                     } catch (error: IOException) {
                         throw NativeUpstreamFailure("Upstream request-body write failed", error)
                     }

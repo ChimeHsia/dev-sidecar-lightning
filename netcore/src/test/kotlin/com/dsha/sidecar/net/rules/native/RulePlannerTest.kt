@@ -43,7 +43,7 @@ class RulePlannerTest {
 
     @Test fun `inline proxy SNI on ECH reports source exception and blocks execution guard`() {
         val planner = RulePlanner(listOf(mapOf("server" to mapOf(
-            "dns" to mapOf("ech" to mapOf("domains" to listOf("example.test"))),
+            "dns" to mapOf("ech" to mapOf("domains" to listOf("mirror.test"))),
             "intercepts" to mapOf("example.test" to mapOf(".*" to mapOf("proxy" to "mirror.test", "sni" to "front.test"))),
         ))))
         val plan = planner.plan("example.test", "/")
@@ -52,15 +52,30 @@ class RulePlannerTest {
         assertEquals(ServerName.Send("front.test"), plan.tls.serverName)
     }
 
-    @Test fun `SNI trust compatibility is per request data and suppression retains default trust`() {
+    @Test fun `SNI and verification identity retain default trust`() {
         val rewritten = planner(mapOf("sni" to "front.test")).plan("example.test", "/")
-        assertEquals(TrustMode.UPSTREAM_COMPAT_UNVERIFIED, rewritten.tls.trustMode)
-        assertEquals(listOf(TrustReason.SNI_IMPLEMENTATION), rewritten.tls.compatibilityReasons)
+        assertEquals(TrustMode.VERIFY_CHAIN_AND_HOST, rewritten.tls.trustMode)
+        assertTrue(rewritten.tls.compatibilityReasons.isEmpty())
         assertEquals("example.test", rewritten.tls.verificationHost)
         val suppressed = planner(mapOf("sni" to "", "verifyHost" to "cert.test")).plan("example.test", "/")
         assertEquals(ServerName.Suppress, suppressed.tls.serverName)
         assertEquals(TrustMode.VERIFY_CHAIN_AND_HOST, suppressed.tls.trustMode)
         assertEquals("cert.test", suppressed.tls.verificationHost)
+    }
+
+    @Test fun `SNI and explicit unverify switches execute independently`() {
+        for (rule in listOf(
+            mapOf("sni" to "front.test", "ssl" to false),
+            mapOf("sni" to "", "unVerifySsl" to true),
+            mapOf("verifyHost" to "cert.test", "unVerifySsl" to true),
+            mapOf("proxy" to "mirror.test", "sni" to "front.test", "ssl" to false),
+            mapOf("proxy" to "mirror.test", "sni" to "", "unVerifySsl" to true),
+        )) {
+            val plan = planner(rule).plan("example.test", "/")
+            assertEquals(rule.toString(), TrustMode.UPSTREAM_COMPAT_UNVERIFIED, plan.tls.trustMode)
+            assertEquals(listOf(TrustReason.EXPLICIT_UNVERIFY_SSL), plan.tls.compatibilityReasons)
+            if (rule["sni"] == "") assertEquals(ServerName.Suppress, plan.tls.serverName)
+        }
     }
 
     @Test fun `cache retry and backup are explicit deferred descriptors`() {

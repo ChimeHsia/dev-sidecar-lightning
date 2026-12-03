@@ -62,6 +62,7 @@ data class TlsPolicy(
     val verificationHost: String,
     val trustMode: TrustMode,
     val compatibilityReasons: List<TrustReason>,
+    val useSniDns: Boolean = false,
 )
 
 data class CacheDescriptor(

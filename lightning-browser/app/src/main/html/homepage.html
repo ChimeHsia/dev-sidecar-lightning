@@ -13,105 +13,103 @@
         --body-bg: {COLOR}
         --box-bg: {COLOR}
         --box-txt: {COLOR}
+        --hint-txt: {COLOR}
+        --accent: {COLOR}
     }
 
+    * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    html,
     body {
-        background: var(--body-bg);
-        text-align: center;
-        margin: 0px;
-    }
-
-    input {
-        color: var(--box-txt);
-    }
-    
-    #search_input {
-        height: 35px;
-        width: 100%;
-        outline: none;
-        border: none;
-        font-size: 16px;
-        background-color: transparent;
-    }
-    
-    span {
-        display: block;
-        overflow: hidden;
-        padding-left: 5px;
-        vertical-align: middle;
-    }
-    
-    .search_bar {
-        display: table;
-        vertical-align: middle;
-        width: 90%;
-        height: 40px;
-        max-width: 500px;
-        margin: 0 auto;
-        background-color: var(--box-bg);
-        font-family: Arial;
-        color: var(--box-txt);
-        -moz-border-radius: 8px;
-        -webkit-border-radius: 8px;
-        border-radius: 8px;
-    }
-    
-    #search_submit {
-        outline: none;
-        height: 37px;
-        float: right;
-        color: var(--box-txt);
-        font-size: 16px;
-        font-weight: bold;
-        border: none;
-        background-color: transparent;
-    }
-    
-    .outer {
-        display: table;
-        position: absolute;
         height: 100%;
-        width: 100%;
+        margin: 0;
+        background: var(--body-bg);
+        font-family: system-ui, -apple-system, Roboto, "Noto Sans", sans-serif;
     }
-    
-    .middle {
-        display: table-cell;
-        vertical-align: middle;
+
+    .outer {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100%;
+        padding: 0 24px 15vh;
     }
-    
-    .inner {
-        margin-left: auto;
-        margin-right: auto;
-        margin-bottom: 10%;
-        width: 100%;
-    }
-    
+
     img.smaller {
-        width: 50%;
-        max-width: 300px;
+        width: 45%;
+        max-width: 240px;
+        margin-bottom: 40px;
     }
 
+    .search_bar {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        max-width: 560px;
+        height: 56px;
+        padding: 0 8px 0 24px;
+        border-radius: 28px;
+        background-color: var(--box-bg);
+        color: var(--box-txt);
+    }
 
+    #search_input {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        border: none;
+        outline: none;
+        background: transparent;
+        color: var(--box-txt);
+        caret-color: var(--accent);
+        font: inherit;
+        font-size: 16px;
+    }
+
+    #search_input::placeholder {
+        color: var(--hint-txt);
+    }
+
+    #search_submit {
+        flex: none;
+        width: 40px;
+        height: 40px;
+        padding: 8px;
+        border: none;
+        border-radius: 20px;
+        outline: none;
+        background: transparent;
+        color: var(--hint-txt);
+    }
+
+    #search_submit:active {
+        background: color-mix(in srgb, var(--box-txt) 12%, transparent);
+    }
+
+    #search_submit svg {
+        display: block;
+        width: 24px;
+        height: 24px;
+        fill: currentColor;
+    }
 </style>
 
 <body>
 <div class="outer">
-    <div class="middle">
-        <div class="inner">
-            <!--suppress HtmlUnknownTarget -->
-            <img id="image_url" class="smaller" src="${IMAGE}">
-            </br>
-            </br>
-            <form onsubmit="return search()" class="search_bar" autocomplete="off">
-                <input type="submit" id="search_submit" value="Search">
-                <span>
-                        <input class="search" type="text" value="" id="search_input"/>
-                    </span>
-            </form>
-            </br>
-            </br>
-        </div>
-    </div>
+    <!--suppress HtmlUnknownTarget -->
+    <img id="image_url" class="smaller" src="${IMAGE}">
+    <form onsubmit="return search()" class="search_bar" autocomplete="off">
+        <input class="search" type="text" value="" id="search_input"/>
+        <button type="submit" id="search_submit" aria-label="Search">
+            <svg viewBox="0 -960 960 960">
+                <path d="M783.52-110.91 529.85-364.59q-29.76 23.05-68.64 36.57-38.88 13.52-83.12 13.52-111.16 0-188.33-77.17-77.17-77.18-77.17-188.33t77.17-188.33q77.17-77.17 188.33-77.17 111.15 0 188.32 77.17 77.18 77.18 77.18 188.33 0 44.48-13.52 83.12-13.53 38.64-36.57 68.16l253.91 254.15-63.89 63.66ZM378.09-405.5q72.84 0 123.67-50.83 50.83-50.82 50.83-123.67t-50.83-123.67q-50.83-50.83-123.67-50.83-72.85 0-123.68 50.83-50.82 50.82-50.82 123.67t50.82 123.67q50.83 50.83 123.68 50.83Z"/>
+            </svg>
+        </button>
+    </form>
 </div>
 <script type="text/javascript">
         function search() {

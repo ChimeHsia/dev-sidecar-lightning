@@ -26,4 +26,5 @@ dependencyResolutionManagement {
 }
 
 include("app")
+include(":go-core")
 include(":native-core")

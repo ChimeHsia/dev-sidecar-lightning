@@ -35,6 +35,7 @@ app/src/main/assets/dsha_ca.*
 lightning-browser/app/src/main/assets/cacert.pem
 lightning-browser/app/src/main/assets/dsha_ca.*
 **/jniLibs/
+lightning-browser/go-core/libs/
 
 # 重建方式见 PORT.md：
 #   python port/build-payload.py   （需要 Termux nodejs-lts aarch64 + dev-sidecar 源码）

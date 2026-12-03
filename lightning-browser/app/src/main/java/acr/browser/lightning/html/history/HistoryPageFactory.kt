@@ -1,12 +1,14 @@
 package acr.browser.lightning.html.history
 
 import acr.browser.lightning.R
+import acr.browser.lightning.compose.pressedOver
 import acr.browser.lightning.compose.toRgbHexString
 import acr.browser.lightning.concurrency.CoroutineDispatchers
 import acr.browser.lightning.constant.FILE
 import acr.browser.lightning.database.history.HistoryRepository
 import acr.browser.lightning.di.GeneratedHtmlDir
 import acr.browser.lightning.html.HtmlPageFactory
+import acr.browser.lightning.html.ListPageIcons
 import acr.browser.lightning.html.ListPageReader
 import acr.browser.lightning.html.jsoup.andBuild
 import acr.browser.lightning.html.jsoup.body
@@ -21,6 +23,8 @@ import acr.browser.lightning.html.jsoup.title
 import acr.browser.lightning.theme.ThemeProvider
 import acr.browser.lightning.utils.ThreadSafeFileProvider
 import android.app.Application
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileWriter
@@ -47,20 +51,32 @@ class HistoryPageFactory @Inject constructor(
             title { title }
             style { content ->
                 content.replace(
+                    "{COLOR_SCHEME}",
+                    if (colorScheme.surface.luminance() < 0.5f) "dark" else "light"
+                ).replace(
                     "--body-bg: {COLOR}",
                     "--body-bg: #${colorScheme.surface.toRgbHexString()};"
                 ).replace(
                     "--divider-color: {COLOR}",
-                    "--divider-color: #${colorScheme.outlineVariant.toRgbHexString()};"
+                    "--divider-color: #${colorScheme.outlineVariant.copy(alpha = 0.5f).compositeOver(colorScheme.surfaceContainer).toRgbHexString()};"
                 ).replace(
                     "--title-color: {COLOR}",
                     "--title-color: #${colorScheme.onSurface.toRgbHexString()};"
                 ).replace(
                     "--subtitle-color: {COLOR}",
                     "--subtitle-color: #${colorScheme.onSurfaceVariant.toRgbHexString()};"
+                ).replace(
+                    "--card-bg: {COLOR}",
+                    "--card-bg: #${colorScheme.surfaceContainer.toRgbHexString()};"
+                ).replace(
+                    "--pressed-bg: {COLOR}",
+                    "--pressed-bg: #${colorScheme.pressedOver(colorScheme.surfaceContainer).toRgbHexString()};"
                 )
             }
             body {
+                id("page-icon") { html(ListPageIcons.HISTORY) }
+                id("item-icon") { html(ListPageIcons.HISTORY) }
+                id("page-title") { text(title) }
                 val repeatedElement = findId("repeated").removeElement()
                 id("content") {
                     list.forEach {

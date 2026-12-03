@@ -9,6 +9,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Http1BodyCodecTest {
+    @Test fun abandonedInspectionRestoresFramingAndNextMessage() {
+        for ((framing, wire) in listOf(
+            "Content-Length: 5\r\n" to "hello",
+            "Transfer-Encoding: chunked\r\n" to "2;tag=value\r\nhe\r\n3\r\nllo\r\n0\r\nX: retained\r\n\r\n",
+            "Transfer-Encoding: chunked\r\n" to "5\r\nhello\r\n0\r\n\r\n",
+        )) {
+            val reader = Http1Reader(input("HTTP/1.1 200 OK\r\n$framing\r\n$wire" +
+                "HTTP/1.1 204 No Content\r\n\r\n"))
+            reader.readResponse("GET")!!
+            assertNull(reader.readBodyIfFits(3))
+            val output = ByteArrayOutputStream()
+            reader.transferBody(output)
+            assertEquals(wire, text(output))
+            assertEquals(204, reader.readResponse("GET")!!.head.status)
+        }
+    }
+
+    @Test fun inspectionHandlesExactLimitEmptyBodyAndMalformedFraming() {
+        for (wire in listOf("Content-Length: 5\r\n\r\nhello", "Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")) {
+            val reader = Http1Reader(input("HTTP/1.1 200 OK\r\n$wire"))
+            reader.readResponse("GET")!!
+            assertArrayEquals(bytes("hello"), reader.readBodyIfFits(5))
+            assertNull(reader.readResponse("GET"))
+        }
+        val malformed = Http1Reader(input("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx!"))
+        malformed.readResponse("GET")!!
+        assertThrows(Http1Exception::class.java) { malformed.readBodyIfFits(5) }
+    }
+
+    @Test fun inspectionPreservesUnannouncedTrailersAndBoundsChunkOverhead() {
+        for (wire in listOf(
+            "1\r\nx\r\n0\r\nX: retained\r\n\r\n",
+            "1;pad=${"a".repeat(500)}\r\nx\r\n".repeat(140) + "0\r\n\r\n",
+        )) {
+            val reader = Http1Reader(input("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n$wire"))
+            reader.readResponse("GET")!!
+            assertNull(reader.readBodyIfFits(256))
+            val output = ByteArrayOutputStream()
+            reader.transferBody(output)
+            assertEquals(wire, text(output))
+        }
+    }
+
     private fun bytes(text: String) = text.toByteArray(Charsets.ISO_8859_1)
     private fun input(text: String): InputStream = object : FilterInputStream(ByteArrayInputStream(bytes(text))) {
         override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, minOf(len, 2))

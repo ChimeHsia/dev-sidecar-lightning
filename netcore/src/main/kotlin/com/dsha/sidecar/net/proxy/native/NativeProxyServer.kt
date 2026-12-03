@@ -5,6 +5,7 @@ import com.dsha.sidecar.net.proxy.tls.LeafCertificateCache
 import java.io.Closeable
 import java.io.ByteArrayOutputStream
 import java.io.FilterOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -20,11 +21,13 @@ import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 
@@ -54,6 +57,10 @@ data class NativeProxyOptions(
     val duplexTimeoutMillis: Int = 0,
     /** Half-close and discard grace prevents unread upload bytes from resetting the final response. */
     val earlyResponseCloseTimeoutMillis: Int = 250,
+    val maxDuplexConnections: Int = 32,
+    val maxIdleUpstreamConnections: Int = 32,
+    val upstreamIdleTimeoutMillis: Int = 30_000,
+    val dialWorkers: Int = 12,
 ) {
     init {
         require(listenAddress.isLoopbackAddress && port in 0..65535)
@@ -65,6 +72,9 @@ data class NativeProxyOptions(
             downstreamProtocols.all { it == "TLSv1.2" || it == "TLSv1.3" })
         require(duplexIdleTimeoutMillis >= 0 && duplexTimeoutMillis >= 0)
         require(earlyResponseCloseTimeoutMillis > 0)
+        require(maxDuplexConnections in 1..256)
+        require(maxIdleUpstreamConnections in 0..256 && upstreamIdleTimeoutMillis in 1..120_000)
+        require(dialWorkers in 1..64)
     }
 }
 
@@ -89,7 +99,15 @@ class NativeProxyServer(
     private var acceptThread: Thread? = null
     private var workers: ThreadPoolExecutor? = null
     private var helpers: ThreadPoolExecutor? = null
+    private var duplexWorkers: ThreadPoolExecutor? = null
+    private val duplexSlots = Semaphore(options.maxDuplexConnections)
     private var timer: ScheduledExecutorService? = null
+    private var dialRace: NativeDialRace? = null
+    private val upstreamPool = NativeUpstreamPool(options.maxIdleUpstreamConnections,
+        options.upstreamIdleTimeoutMillis) { connection ->
+        connection.close()
+        sockets.remove(connection.raw)
+    }
 
     @Volatile var state: NativeProxyState = NativeProxyState.NEW
         private set
@@ -120,7 +138,11 @@ class NativeProxyServer(
                 ArrayBlockingQueue(options.queuedConnections), threads)
             helpers = ThreadPoolExecutor(options.workers, options.workers, 0, TimeUnit.MILLISECONDS,
                 ArrayBlockingQueue(options.workers), threads)
+            duplexWorkers = ThreadPoolExecutor(0, options.maxDuplexConnections * 2, 30, TimeUnit.SECONDS,
+                java.util.concurrent.SynchronousQueue(), threads)
             timer = ScheduledThreadPoolExecutor(1, threads).apply { removeOnCancelPolicy = true }
+            dialRace = NativeDialRace(options.dialWorkers, threads)
+            timer!!.scheduleWithFixedDelay(upstreamPool::expire, 1, 1, TimeUnit.SECONDS)
             localAddress = bound.localSocketAddress as InetSocketAddress
             state = NativeProxyState.LISTENING
             val ownedListener = bound
@@ -130,6 +152,9 @@ class NativeProxyServer(
             runCatching { bound.close() }
             workers?.shutdownNow()
             shutdownHelpers()
+            duplexWorkers?.shutdownNow()
+            dialRace?.close()
+            upstreamPool.close()
             timer?.shutdownNow()
             failure = error
             state = NativeProxyState.FAILED
@@ -150,8 +175,10 @@ class NativeProxyServer(
                         try {
                             serve(scope)
                         } finally {
-                            scope.finishDownstreamTls()
-                            scope.close()
+                            if (!scope.detached) {
+                                scope.finishDownstreamTls()
+                                scope.close()
+                            }
                         }
                     }
                 } catch (_: RejectedExecutionException) {
@@ -170,6 +197,9 @@ class NativeProxyServer(
                     releaseConcurrentSockets(sockets, ::release)
                     workers?.shutdownNow()
                     shutdownHelpers()
+                    duplexWorkers?.shutdownNow()
+                    dialRace?.close()
+                    upstreamPool.close()
                     timer?.shutdownNow()
                 }
             }
@@ -199,7 +229,8 @@ class NativeProxyServer(
     private inner class SocketScope(val downstream: Socket) : Closeable {
         private val owned = ConcurrentHashMap.newKeySet<Socket>().apply { add(downstream) }
         var downstreamTls: SSLSocket? = null
-        fun open(route: NativeProxyRoute, beforeConnect: (Socket) -> Unit = {}): Socket {
+        @Volatile var detached = false
+        fun open(route: NativeProxyRoute, beforeConnect: (Socket) -> Unit = {}, report: Boolean = true): Socket {
             val socket = Socket()
             owned.add(socket)
             try {
@@ -208,12 +239,12 @@ class NativeProxyServer(
                 try {
                     socket.connect(route.destination, options.connectTimeoutMillis)
                 } catch (failure: IOException) {
-                    if (state == NativeProxyState.LISTENING) {
+                    if (report && state == NativeProxyState.LISTENING) {
                         runCatching { route.socketOutcome(NativeSocketOutcome.CONNECT_FAILED) }
                     }
                     throw failure
                 }
-                runCatching { route.socketOutcome(NativeSocketOutcome.CONNECTED) }
+                if (report) runCatching { route.socketOutcome(NativeSocketOutcome.CONNECTED) }
                 socket.soTimeout = options.readTimeoutMillis
                 socket.tcpNoDelay = true
                 return socket
@@ -225,6 +256,11 @@ class NativeProxyServer(
         fun drop(socket: Socket) {
             release(socket)
             owned.remove(socket)
+        }
+        fun adopt(socket: Socket) { owned.add(socket) }
+        fun detach(socket: Socket) { owned.remove(socket) }
+        fun closeUpstreams() {
+            for (socket in owned) if (socket !== downstream) drop(socket)
         }
         fun finishDownstreamTls() {
             val secure = downstreamTls ?: return
@@ -344,16 +380,16 @@ class NativeProxyServer(
                     if (!forward(scope, downstream, reader, output, request, validated, negotiation, last)) return
                 }
             } catch (bad: NativeClientFailure) {
-                error(output, bad.status)
+                error(output, bad.status, request.head.method)
                 return
             } catch (_: Http1Exception) {
-                error(output, 400)
+                error(output, 400, request.head.method)
                 return
             } catch (_: SocketTimeoutException) {
-                error(output, 504)
+                error(output, 504, request.head.method)
                 return
             } catch (_: Exception) {
-                error(output, 502)
+                error(output, 502, request.head.method)
                 return
             } finally {
                 runCatching { exchangePolicy.onExchangeComplete() }
@@ -375,33 +411,44 @@ class NativeProxyServer(
         var upload: NativeUpload? = null
         var responseWait: NativeResponseWait? = null
         var upstreamAttempt: NativeUpstreamAttempt? = null
+        var connection: NativeUpstreamConnection? = null
         var abandonUpload = false
         val upstreamRaw = AtomicReference<Socket?>()
         val writingClient = AtomicBoolean()
         val timedOut = AtomicBoolean()
         val exchangeExpired = AtomicBoolean()
         val bufferingUpload = AtomicBoolean()
+        val responseStarted = AtomicBoolean()
+        val responseTimeoutMillis = AtomicInteger(options.readTimeoutMillis)
+        val lastProgress = AtomicLong(System.nanoTime())
+        val progress = { lastProgress.set(System.nanoTime()) }
         val clientOutput = object : FilterOutputStream(output) {
             override fun write(value: Int) {
                 writingClient.set(true)
-                try { out.write(value) } finally { writingClient.set(false) }
+                try { out.write(value); progress() } finally { writingClient.set(false) }
             }
             override fun write(bytes: ByteArray, offset: Int, length: Int) {
                 writingClient.set(true)
-                try { out.write(bytes, offset, length) } finally { writingClient.set(false) }
+                try { out.write(bytes, offset, length); progress() } finally { writingClient.set(false) }
             }
             override fun flush() {
                 writingClient.set(true)
-                try { out.flush() } finally { writingClient.set(false) }
+                try { out.flush(); progress() } finally { writingClient.set(false) }
             }
         }
         // The response worker remains free to send a timeout while the upload helper is blocked.
-        val deadline = timer!!.schedule({
-            exchangeExpired.set(true)
-            timedOut.set(true)
-            upstreamRaw.get()?.let { runCatching { it.close() } }
-            if (writingClient.get() || bufferingUpload.get()) runCatching { scope.downstream.close() }
-        }, options.exchangeTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
+        val interval = minOf(options.exchangeTimeoutMillis, options.readTimeoutMillis, 100).toLong()
+        val deadline = timer!!.scheduleWithFixedDelay({
+            val budget = if (responseStarted.get()) responseTimeoutMillis.get()
+                else maxOf(options.exchangeTimeoutMillis, responseTimeoutMillis.get())
+            if (System.nanoTime() - lastProgress.get() >= TimeUnit.MILLISECONDS.toNanos(budget.toLong())) {
+                exchangeExpired.set(true)
+                timedOut.set(true)
+                upstreamRaw.get()?.let { runCatching { it.close() } }
+                scope.closeUpstreams()
+                if (writingClient.get() || bufferingUpload.get()) runCatching { scope.downstream.close() }
+            }
+        }, interval, interval, TimeUnit.MILLISECONDS)
         try {
             var transformed: Http1RequestHead
             var checked: NativeProxyRequest
@@ -440,7 +487,7 @@ class NativeProxyServer(
                         (it.name.equals("Expect", true) &&
                             (!negotiation.expectContinue || !hasRequestBody(request.framing)))
                 } + Http1Header("Host", " ${checked.authority.wire}") +
-                    Http1Header("Connection", if (negotiation.upgrade == null) " close" else " Upgrade")
+                    Http1Header("Connection", if (negotiation.upgrade == null) " keep-alive" else " Upgrade")
                 outgoing = transformed.copy(target = target, version = "HTTP/1.1", headers = Http1Headers(headers))
                 Http1HeadCodec.writeRequest(DISCARD, outgoing, options.limits)
             } catch (failure: Http1Exception) {
@@ -456,38 +503,44 @@ class NativeProxyServer(
                 fixedBody.length <= bodyLimit && !negotiation.expectContinue && negotiation.upgrade == null) {
                 bufferingUpload.set(true)
                 try {
-                    ByteArrayOutputStream(fixedBody.length.toInt()).also { downstream.transferBody(it) }.toByteArray()
+                    ByteArrayOutputStream(fixedBody.length.toInt()).also { bytes ->
+                        downstream.transferBody(object : OutputStream() {
+                            override fun write(value: Int) { bytes.write(value); progress() }
+                            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                                bytes.write(buffer, offset, length)
+                                progress()
+                            }
+                        })
+                    }.toByteArray()
                 } finally { bufferingUpload.set(false) }
             } else null
             var downstreamConsumed = bufferedBody != null
             var retries = 0
             var informationalCommitted = false
+            var staleRetried = false
             attempts@ while (true) {
                 var receivedFinal = false
+                var reused = false
                 try {
+                    val readTimeoutMillis = route.readTimeoutMillis ?: options.readTimeoutMillis
+                    responseTimeoutMillis.set(readTimeoutMillis)
                     if (checked.secure && route.tls == null && !route.permitsPlaintext) throw IOException("HTTPS route requires explicit TLS policy")
-                    val raw = scope.open(route) { upstreamRaw.set(it) }
+                    val key = upstreamKey(checked, route)
+                    val cached = if (negotiation.upgrade == null) upstreamPool.take(key) else null
+                    reused = cached != null
+                    val selected = cached ?: connectUpstream(scope, route, tlsConnector.snapshot())
+                    connection = selected
+                    scope.adopt(selected.raw)
+                    upstreamRaw.set(selected.raw)
+                    route = selected.route.copy(readTimeoutMillis = route.readTimeoutMillis)
+                    val raw = selected.raw
+                    val upstream = selected.socket
                     if (timedOut.get()) throw SocketTimeoutException("Exchange deadline")
-                    val upstream = route.tls?.let { policy ->
-                        val handshakeExpired = AtomicBoolean()
-                        val abort = timer!!.schedule({
-                            handshakeExpired.set(true)
-                            runCatching { raw.close() }
-                        }, options.handshakeTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
-                        try {
-                            tlsConnector.connect(raw, policy, options.handshakeTimeoutMillis)
-                        } catch (failure: Exception) {
-                            if (handshakeExpired.get()) throw SocketTimeoutException("TLS handshake deadline")
-                            throw failure
-                        } finally {
-                            abort.cancel(false)
-                        }
-                    } ?: raw
-                    upstream.soTimeout = options.readTimeoutMillis
+                    upstream.soTimeout = readTimeoutMillis
                     val upstreamOutput = upstream.getOutputStream()
                     Http1HeadCodec.writeRequest(upstreamOutput, outgoing, options.limits)
                     upstreamOutput.flush()
-                    val wait = NativeResponseWait(upstream, raw, timer!!, options.readTimeoutMillis, timedOut,
+                    val wait = NativeResponseWait(upstream, raw, timer!!, readTimeoutMillis, timedOut,
                         hasRequestBody(request.framing), negotiation.expectContinue)
                     responseWait = wait
                     if (bufferedBody != null) {
@@ -496,12 +549,13 @@ class NativeProxyServer(
                         wait.bodyFinished()
                     } else if (hasRequestBody(request.framing)) {
                         upload = NativeUpload(downstream, upstreamOutput, raw, helpers!!,
-                            negotiation.expectContinue, wait::bodyFinished)
+                            negotiation.expectContinue, wait::bodyFinished, progress)
                     } else if (!downstreamConsumed) {
                         downstream.transferBody(DISCARD)
                         downstreamConsumed = true
                     }
-                    val responses = Http1Reader(upstream.getInputStream(), options.limits)
+                    selected.onRead = { wait.progress(); progress() }
+                    val responses = selected.reader
                     val attempt = NativeUpstreamAttempt(responses, wait) { scope.drop(raw) }
                     upstreamAttempt = attempt
                     var informational = 0
@@ -522,7 +576,11 @@ class NativeProxyServer(
                                 continue@attempts
                             }
                         }
-                        if (upstreamResponse.head.status >= 200) receivedFinal = true
+                        if (upstreamResponse.head.status >= 200) {
+                            receivedFinal = true
+                            progress()
+                            responseStarted.set(true)
+                        }
                         val response = policyResponse(checked, upstreamResponse)
                         if (timedOut.get()) throw SocketTimeoutException("Response head deadline")
                         upload?.throwClientFailure()
@@ -567,6 +625,10 @@ class NativeProxyServer(
                                 clientOutput.write(prepared.body)
                                 clientOutput.flush()
                                 if (!abandonUpload) upload?.await(options.stopTimeoutMillis)
+                                if (recycleUpstream(scope, selected, key, upstreamResponse, negotiation, abandonUpload,
+                                    wait, timedOut.get())) {
+                                    upstreamAttempt = null; responseWait = null; connection = null; upstreamRaw.set(null)
+                                }
                                 return false
                             }
                             if (entity.consumed) throw NativeUpstreamFailure("Consumed response cannot stream unchanged")
@@ -594,6 +656,10 @@ class NativeProxyServer(
                         }
                         if (!interim) {
                             if (!abandonUpload) upload?.await(options.stopTimeoutMillis)
+                            if (recycleUpstream(scope, selected, key, upstreamResponse, negotiation, abandonUpload,
+                                wait, timedOut.get())) {
+                                upstreamAttempt = null; responseWait = null; connection = null; upstreamRaw.set(null)
+                            }
                             return !close
                         }
                     }
@@ -602,6 +668,19 @@ class NativeProxyServer(
                         state != NativeProxyState.LISTENING || negotiation.upgrade != null ||
                         hasRequestBody(request.framing) && bufferedBody == null ||
                         failure is NativeClientFailure || Thread.currentThread().isInterrupted) throw failure
+                    if (reused && !staleRetried && checked.head.method in listOf("GET", "HEAD", "OPTIONS") &&
+                        !hasRequestBody(request.framing)) {
+                        staleRetried = true
+                        timedOut.set(false)
+                        upstreamAttempt?.close()
+                        responseWait?.close()
+                        connection?.close()
+                        connection = null
+                        upstreamAttempt = null
+                        responseWait = null
+                        upstreamRaw.getAndSet(null)?.let(scope::drop)
+                        continue@attempts
+                    }
                     val next = exchangePolicy.retry(checked, route, retries, failure = failure) ?: throw failure
                     if (exchangeExpired.get()) throw SocketTimeoutException("Exchange deadline")
                     timedOut.set(false)
@@ -611,6 +690,8 @@ class NativeProxyServer(
                     upstreamRaw.getAndSet(null)?.let(scope::drop)
                     upstreamAttempt = null
                     responseWait = null
+                    connection?.close()
+                    connection = null
                     checked = trustedForward(checked, request, negotiation, next)
                     transformed = checked.head
                     outgoing = retryHead(checked, outgoing)
@@ -626,22 +707,25 @@ class NativeProxyServer(
                     failure is SocketTimeoutException || timedOut.get() -> 504
                     else -> 502
                 }
-                error(clientOutput, status)
+                error(clientOutput, status, request.head.method)
             }
             return false
         } finally {
-            upload?.cancel()
-            if (upstreamAttempt != null) {
-                upstreamAttempt.close()
-            } else {
-                responseWait?.close()
-                upstreamRaw.get()?.let(scope::drop)
-            }
-            if (upload != null) {
-                if (!upload.bodyComplete.get() || abandonUpload) {
-                    finishEarlyResponse(scope, clientSocket, upload)
-                } else if (state == NativeProxyState.LISTENING) {
-                    runCatching { upload.await(options.stopTimeoutMillis) }
+            if (!scope.detached) {
+                upload?.cancel()
+                if (upstreamAttempt != null) {
+                    upstreamAttempt.close()
+                } else {
+                    responseWait?.close()
+                    upstreamRaw.get()?.let(scope::drop)
+                }
+                connection?.close()
+                if (upload != null) {
+                    if (!upload.bodyComplete.get() || abandonUpload) {
+                        finishEarlyResponse(scope, clientSocket, upload)
+                    } else if (state == NativeProxyState.LISTENING) {
+                        runCatching { upload.await(options.stopTimeoutMillis) }
+                    }
                 }
             }
             deadline.cancel(false)
@@ -655,8 +739,66 @@ class NativeProxyServer(
         }
         val fields = hopHeaders(request.head.headers, client = true).fields.filterNot {
             it.name.equals("Host", true) || it.name.equals("Connection", true)
-        } + Http1Header("Host", " ${request.authority.wire}") + Http1Header("Connection", " close")
+        } + Http1Header("Host", " ${request.authority.wire}") + Http1Header("Connection", " keep-alive")
         return previous.copy(target = target, headers = Http1Headers(fields))
+    }
+
+    private fun upstreamKey(request: NativeProxyRequest, route: NativeProxyRoute) = NativeUpstreamKey(
+        request.authority, route.tls, route.poolIdentity,
+        route.destination.takeIf { route.poolIdentity == null }, request.secure)
+
+    private fun connectUpstream(scope: SocketScope, route: NativeProxyRoute,
+        dialer: NativeTlsDialer): NativeUpstreamConnection {
+        fun dial(candidate: NativeProxyRoute, before: (Socket) -> Unit,
+            cancelled: () -> Boolean): NativeUpstreamConnection {
+            var raw: Socket? = null
+            try {
+                val opened = scope.open(candidate, { raw = it; before(it) }, report = false)
+                val socket = candidate.tls?.let { policy ->
+                    val expired = AtomicBoolean()
+                    val deadline = timer!!.schedule({ expired.set(true); runCatching { opened.close() } },
+                        options.handshakeTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
+                    try {
+                        dialer.connect(opened, policy, options.handshakeTimeoutMillis)
+                    } catch (failure: Exception) {
+                        if (expired.get()) throw SocketTimeoutException("TLS handshake deadline")
+                        throw failure
+                    } finally { deadline.cancel(false) }
+                } ?: opened
+                if (cancelled()) throw IOException("Dial race cancelled")
+                runCatching { candidate.socketOutcome(NativeSocketOutcome.CONNECTED) }
+                return NativeUpstreamConnection(candidate.copy(alternatives = emptyList()), opened, socket, options.limits)
+            } catch (failure: Exception) {
+                raw?.let(scope::drop)
+                if (!cancelled() && !Thread.currentThread().isInterrupted && state == NativeProxyState.LISTENING) {
+                    runCatching { candidate.socketOutcome(NativeSocketOutcome.CONNECT_FAILED) }
+                }
+                throw failure
+            }
+        }
+        if (route.alternatives.isEmpty()) return dial(route, {}, { false })
+        val candidates = listOf(route) + route.alternatives.map {
+            it.copy(tls = route.tls, readTimeoutMillis = route.readTimeoutMillis,
+                permitsPlaintext = route.permitsPlaintext)
+        }
+        return dialRace!!.connect(candidates,
+            options.connectTimeoutMillis.toLong() + options.handshakeTimeoutMillis, ::dial) {
+            it.close(); scope.drop(it.raw)
+        }
+    }
+
+    private fun recycleUpstream(scope: SocketScope, connection: NativeUpstreamConnection,
+        key: NativeUpstreamKey, response: Http1Response, negotiation: NativeHttpNegotiation,
+        abandonUpload: Boolean, wait: NativeResponseWait, timedOut: Boolean): Boolean {
+        if (options.maxIdleUpstreamConnections == 0 || state != NativeProxyState.LISTENING ||
+            negotiation.upgrade != null || abandonUpload || timedOut ||
+            response.framing == Http1BodyFraming.CloseDelimited || response.framing == Http1BodyFraming.Handoff ||
+            !Http1Persistence.isPersistent(response.head.version, response.head.headers) ||
+            !connection.reader.canReuse()) return false
+        wait.close()
+        scope.detach(connection.raw)
+        upstreamPool.put(key, connection)
+        return true
     }
 
     private fun requestDecision(request: NativeProxyRequest): NativeRequestDecision = try {
@@ -805,7 +947,7 @@ class NativeProxyServer(
 
     private fun hopHeaders(headers: Http1Headers, client: Boolean, upgrade: Boolean = false): Http1Headers {
         val nominated = headers.tokens("Connection").map { it.lowercase(java.util.Locale.ROOT) }.toSet()
-        if (nominated.any { it in setOf("host", "content-length", "transfer-encoding", "trailer", "expect",
+        if (nominated.any { it in setOf("host", "content-length", "transfer-encoding", "content-encoding", "trailer", "expect",
                 "sec-websocket-key", "sec-websocket-accept", "sec-websocket-version", "sec-websocket-protocol") }) {
             if (client) throw NativeClientFailure(400) else throw IOException("Hop field hides message framing")
         }
@@ -834,7 +976,7 @@ class NativeProxyServer(
         } catch (failure: Exception) {
             if (!established) throw failure
         } finally {
-            scope.drop(raw)
+            if (!scope.detached) scope.drop(raw)
         }
     }
 
@@ -848,36 +990,56 @@ class NativeProxyServer(
         upstreamSocket: Socket,
         begin: () -> Unit,
     ) {
-        clientSocket.soTimeout = options.duplexIdleTimeoutMillis
-        upstreamSocket.soTimeout = options.duplexIdleTimeoutMillis
+        if (!duplexSlots.tryAcquire()) throw NativeClientFailure(503)
         val ready = CountDownLatch(1)
         val started = AtomicBoolean()
-        val helper = helpers!!.submit {
-            try {
-                ready.await()
-                if (started.get()) {
-                    pump(upstreamInput, clientOutput)
-                    clientSocket.shutdownOutput()
-                }
-            } catch (_: Exception) {
-                scope.close()
-            }
-        }
-        val deadline = if (options.duplexTimeoutMillis > 0) Deadline(scope, options.duplexTimeoutMillis) else null
+        var helper: Future<*>? = null
+        var relay: Future<*>? = null
         try {
-            begin()
-            started.set(true)
-            ready.countDown()
-            pump(clientInput, upstreamOutput)
-            upstreamSocket.shutdownOutput()
-            helper.get()
-        } finally {
-            deadline?.close()
-            ready.countDown()
-            scope.close()
-            if (state == NativeProxyState.LISTENING) {
-                runCatching { helper.get(options.stopTimeoutMillis.toLong(), TimeUnit.MILLISECONDS) }
+            clientSocket.soTimeout = options.duplexIdleTimeoutMillis
+            upstreamSocket.soTimeout = options.duplexIdleTimeoutMillis
+            helper = duplexWorkers!!.submit {
+                try {
+                    ready.await()
+                    if (started.get()) {
+                        pump(upstreamInput, clientOutput)
+                        clientSocket.shutdownOutput()
+                    }
+                } catch (_: Exception) {
+                    scope.close()
+                }
             }
+            val downstreamRelay = helper
+            relay = duplexWorkers!!.submit {
+                var deadline: Deadline? = null
+                try {
+                    ready.await()
+                    if (started.get()) {
+                        if (options.duplexTimeoutMillis > 0) deadline = Deadline(scope, options.duplexTimeoutMillis)
+                        pump(clientInput, upstreamOutput)
+                        upstreamSocket.shutdownOutput()
+                        downstreamRelay.get()
+                    }
+                } catch (_: Exception) {
+                    scope.close()
+                } finally {
+                    deadline?.close()
+                    scope.close()
+                    runCatching { downstreamRelay.get(options.stopTimeoutMillis.toLong(), TimeUnit.MILLISECONDS) }
+                    scope.finishDownstreamTls()
+                    duplexSlots.release()
+                }
+            }
+            begin()
+            scope.detached = true
+            started.set(true)
+        } catch (failure: Exception) {
+            scope.close()
+            helper?.cancel(true)
+            if (relay == null) duplexSlots.release()
+            throw failure
+        } finally {
+            ready.countDown()
         }
     }
 
@@ -891,12 +1053,13 @@ class NativeProxyServer(
         }
     }
 
-    private fun error(output: OutputStream, status: Int) {
+    private fun error(output: OutputStream, status: Int, requestMethod: String = "GET") {
         val reason = when (status) {
             400 -> "Bad Request"
             403 -> "Forbidden"
             408 -> "Request Timeout"
             417 -> "Expectation Failed"
+            503 -> "Service Unavailable"
             504 -> "Gateway Timeout"
             else -> "Bad Gateway"
         }
@@ -905,8 +1068,8 @@ class NativeProxyServer(
             val body = if (message.size <= options.limits.maxBodyBytes) message else byteArrayOf()
             Http1HeadCodec.writeResponse(output, Http1ResponseHead("HTTP/1.1", status, reason,
                 Http1Headers(listOf(Http1Header("Content-Length", " ${body.size}"),
-                    Http1Header("Connection", " close")))), "GET", options.limits)
-            output.write(body)
+                    Http1Header("Connection", " close")))), requestMethod, options.limits)
+            if (requestMethod != "HEAD") output.write(body)
             output.flush()
         }
     }
@@ -920,13 +1083,16 @@ class NativeProxyServer(
             releaseConcurrentSockets(sockets, ::release)
             workers?.shutdownNow()
             shutdownHelpers()
+            duplexWorkers?.shutdownNow()
+            dialRace?.close()
+            upstreamPool.close()
             timer?.shutdownNow()
             accept = acceptThread
         }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.stopTimeoutMillis.toLong())
         try {
             if (accept != Thread.currentThread()) accept?.join(options.stopTimeoutMillis.toLong())
-            for (pool in listOfNotNull(workers, helpers, timer)) {
+            for (pool in listOfNotNull(workers, helpers, duplexWorkers, timer)) {
                 val remaining = deadline - System.nanoTime()
                 if (remaining > 0) pool.awaitTermination(remaining, TimeUnit.NANOSECONDS)
             }

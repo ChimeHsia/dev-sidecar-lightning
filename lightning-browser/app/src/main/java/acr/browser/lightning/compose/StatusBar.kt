@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 fun StatusBar(
     paintSurfaceColor: Boolean,
     useBlackStatusBarStateFlow: StateFlow<Boolean?>,
+    surfaceColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val blackStatus by useBlackStatusBarStateFlow.collectAsState()
     if (paintSurfaceColor || blackStatus == true) {
@@ -37,7 +38,7 @@ fun StatusBar(
                     if (blackStatus == true) {
                         Color.Black
                     } else {
-                        MaterialTheme.colorScheme.surface
+                        surfaceColor
                     }
                 )
         )

@@ -38,7 +38,6 @@ fun SslInfoSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         sheetState = sheetState,
-        dragHandle = {},
         onDismissRequest = { presenter.onEvent(BrowserUiEvent.DialogDismissed) }
     ) {
         Row(

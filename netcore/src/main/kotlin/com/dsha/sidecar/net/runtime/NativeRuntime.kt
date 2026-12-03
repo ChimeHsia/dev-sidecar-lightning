@@ -132,8 +132,10 @@ class NativeRuntime(
     }
     private val engine = NativeProxyServer(
         RouteResolver { (activeEpoch.get() ?: currentEpoch).localRoutes.resolve(it) }, certificates, proxyOptions,
-        tlsConnector = NativeTlsDialer { raw, policy, timeout ->
-            (activeEpoch.get() ?: currentEpoch).selectedDialer.connect(raw, policy, timeout)
+        tlsConnector = object : NativeTlsDialer {
+            override fun snapshot(): NativeTlsDialer = (activeEpoch.get() ?: currentEpoch).selectedDialer
+            override fun connect(raw: java.net.Socket, policy: NativeTlsPolicy, timeout: Int) =
+                snapshot().connect(raw, policy, timeout)
         }, exchangePolicy = dispatch)
     private val lifecycle = Any()
     @Volatile private var phase = NativeRuntimeState.NEW

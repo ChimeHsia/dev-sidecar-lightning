@@ -33,11 +33,15 @@ class NativeRuntimeRuleAdapter(
     private val legacyTlsCompatibility: Boolean = false,
 ) : NativeExchangePolicy {
     private data class Exchange(val request: RuleRequest, var plan: RequestPlan,
-        val failed: MutableMap<String, MutableSet<String>> = mutableMapOf(), var backupIndex: Int = 0)
+        val failed: MutableMap<String, MutableSet<String>> = mutableMapOf(), var backupIndex: Int = 0,
+        var preparationFailures: Int = 0)
     private val exchange = ThreadLocal<Exchange>()
     private val executor = RuleActionExecutor(ActionLimits(maximumOutputBytes = 65_536))
     private val cache = NativeRuntimeCacheCompatibility(clock)
     private val server = NativeRuntimeConfig.objectAt(config.decoded, "server").ifEmpty { config.decoded }
+    private val settings = NativeRuntimeConfig.objectAt(server, "setting")
+    private val timeouts = com.dsha.sidecar.net.rules.HostnameMatcher(
+        NativeRuntimeConfig.objectAt(settings, "timeoutMapping"))
     private val whitelist = com.dsha.sidecar.net.rules.HostnameMatcher(
         PlannerJson.obj(server["whiteList"]))
     private val intercepted = com.dsha.sidecar.net.rules.HostnameAllMatcher(
@@ -88,7 +92,11 @@ class NativeRuntimeRuleAdapter(
                 terminal.reason, toHeaders(terminal.headers)))
         }
         val plan = prepared.plan
-        return execute(request, input, plan)
+        return try {
+            execute(request, input, plan)
+        } catch (failure: IOException) {
+            nextBackup(request, active, 0, initial = true) ?: throw failure
+        }
     }
 
     private fun execute(request: NativeProxyRequest, input: RuleRequest, plan: RequestPlan,
@@ -117,7 +125,9 @@ class NativeRuntimeRuleAdapter(
                             !resolved.echRequired) UpstreamTrustMode.UNVERIFIED else UpstreamTrustMode.STRICT,
                         trustContext = upstreamTrustContext.takeUnless { legacyTlsCompatibility &&
                             resolved.tls.trustMode == TrustMode.UPSTREAM_COMPAT_UNVERIFIED && !resolved.echRequired },
-                        echRequired = resolved.echRequired)
+                        echRequired = resolved.echRequired,
+                        protocols = if (settings["allowTls12"] == true)
+                            listOf("TLSv1.3", "TLSv1.2") else listOf("TLSv1.3"))
                 } else null
                 if (resolved.echRequired) {
                     if (policy == null) throw IOException("ECH requires an upstream TLS route")
@@ -127,9 +137,14 @@ class NativeRuntimeRuleAdapter(
                 val authority = NativeAuthority(resolved.host, resolved.port)
                 val fields = toHeaders(resolved.headers).fields.filterNot { it.name.equals("Host", true) } +
                     Http1Header("Host", " ${authority.wire}")
-                val head = request.head.copy(target = Http1Target.Origin(resolved.path), headers = Http1Headers(fields))
+                val target = if (resolved.path == "*" && request.head.method == "OPTIONS")
+                    Http1Target.Asterisk else Http1Target.Origin(resolved.path)
+                val head = request.head.copy(target = target, headers = Http1Headers(fields))
                 NativeRequestDecision.Forward(head, routes.select(resolved.host, resolved.port, policy,
-                    excluded.orEmpty()).route.copy(permitsPlaintext = resolved.scheme == "http"))
+                    excluded.orEmpty(), forSni = resolved.tls.useSniDns).route.copy(
+                    permitsPlaintext = resolved.scheme == "http",
+                    readTimeoutMillis = (PlannerJson.obj(timeouts.match(resolved.host))["timeout"] as? Number)
+                        ?.toLong()?.takeIf { it > 0 }?.coerceIn(100, 120_000)?.toInt()))
             }
         }
     }
@@ -140,10 +155,15 @@ class NativeRuntimeRuleAdapter(
             return head // Informational/Upgrade negotiation belongs to the transport, not entity actions.
         }
         val active = exchange.get() ?: throw IOException("Missing runtime exchange plan")
-        val upstream = ActionResponseHead(head.status, head.headers.fields.map { ActionHeader(it.name, it.value) },
+        val trailers = head.headers.fields.filter { it.name.equals("Trailer", true) }
+        val upstream = ActionResponseHead(head.status, head.headers.fields.filterNot {
+            it.name.equals("Trailer", true)
+        }.map { ActionHeader(it.name, it.value) },
                 head.reason)
         val result = cache.response(active.plan, active.request, upstream, config.responseHeadersEnabled, executor)
-        return head.copy(headers = toHeaders(result.headers), reason = result.reason)
+        return head.copy(headers = Http1Headers(toHeaders(result.headers).fields.filterNot {
+            it.name.equals("Trailer", true)
+        } + trailers), reason = result.reason)
     }
 
     override fun onResponseEntity(request: NativeProxyRequest, head: Http1ResponseHead,
@@ -171,30 +191,63 @@ class NativeRuntimeRuleAdapter(
             (it.action as? RequestAction.Proxy)?.backup
         }.lastOrNull()
         val maximum = (descriptor?.times ?: maxOf(3, backup?.alternatives?.size ?: 0)).coerceAtMost(16)
-        if (retries >= maximum) return null
+        if (retries + active.preparationFailures >= maximum) return null
         if (status != null && status !in (descriptor?.statuses ?: emptyList()) &&
             !(backup != null && status >= 500)) return null
         val key = "${request.authority.host}:${request.authority.port}"
         val excluded = active.failed.getOrPut(key) { linkedSetOf() }
         previous.destination.address.hostAddress?.let { excluded.add(it.substringBefore('%')) }
+        excluded.addAll(previous.failedAddresses())
         if (failure != null) routes.requestFailed(previous)
         // An explicit status retry may reuse a healthy destination; connection failures must switch IP.
         if (status != null && backup == null) excluded.clear()
-        var plan = active.plan
-        if (backup != null && active.backupIndex < backup.alternatives.size) {
-            val target = backup.alternatives[active.backupIndex++]
-            plan = config.planner.plan(active.request, target).let {
-                it.copy(issues = it.issues.filterNot(NativeRuntimeConfig::boundIssue))
-            }.requireSupported()
+        if (failure != null && backup != null) {
+            try {
+                return execute(request, active.request, cache.request(active.plan, active.request).plan,
+                    excluded) as? NativeRequestDecision.Forward
+            } catch (_: IOException) {
+                if (Thread.currentThread().isInterrupted) return null
+            }
         }
-        val executionPlan = cache.request(plan, active.request).plan
-        return try {
-            val nextKey = plan.routeOverride?.let { "${it.host}:${it.port}" } ?: key
-            val next = execute(request, active.request, executionPlan,
-                active.failed[nextKey].orEmpty()) as? NativeRequestDecision.Forward
-            if (next != null) active.plan = plan
-            next
-        } catch (_: IOException) { null }
+        return nextBackup(request, active, retries)
+    }
+
+    private fun nextBackup(request: NativeProxyRequest, active: Exchange,
+        retries: Int, initial: Boolean = false): NativeRequestDecision.Forward? {
+        if (Thread.currentThread().isInterrupted) return null
+        val descriptor = active.plan.retry
+        if (active.request.method !in (descriptor?.methods ?: listOf("GET", "HEAD", "OPTIONS"))) return null
+        val backup = active.plan.requestSteps.mapNotNull {
+            (it.action as? RequestAction.Proxy)?.backup
+        }.lastOrNull()
+        if (initial && backup == null) return null
+        val maximum = (descriptor?.times ?: maxOf(3, backup?.alternatives?.size ?: 0)).coerceAtMost(16)
+        val key = "${request.authority.host}:${request.authority.port}"
+        while (retries + active.preparationFailures < maximum) {
+            var plan = active.plan
+            if (backup != null && active.backupIndex < backup.alternatives.size) {
+                val target = backup.alternatives[active.backupIndex++]
+                plan = config.planner.plan(active.request, target).let {
+                    it.copy(issues = it.issues.filterNot(NativeRuntimeConfig::boundIssue))
+                }.requireSupported()
+            }
+            val executionPlan = cache.request(plan, active.request).plan
+            try {
+                val nextKey = plan.routeOverride?.let { "${it.host}:${it.port}" } ?: key
+                val next = execute(request, active.request, executionPlan,
+                    active.failed[nextKey].orEmpty()) as? NativeRequestDecision.Forward
+                if (next != null) {
+                    active.plan = plan
+                    if (initial) active.preparationFailures++
+                }
+                return next
+            } catch (_: IOException) {
+                active.preparationFailures++
+                if (backup == null || active.backupIndex >= backup.alternatives.size ||
+                    Thread.currentThread().isInterrupted) return null
+            }
+        }
+        return null
     }
 
     private fun toHeaders(fields: List<ActionHeader>): Http1Headers =

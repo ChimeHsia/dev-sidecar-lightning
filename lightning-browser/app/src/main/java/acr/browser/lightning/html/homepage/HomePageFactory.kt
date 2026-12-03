@@ -49,10 +49,16 @@ class HomePageFactory @Inject constructor(
                     "--body-bg: #${colorScheme.surface.toRgbHexString()};"
                 ).replace(
                     "--box-bg: {COLOR}",
-                    "--box-bg: #${colorScheme.surfaceContainer.toRgbHexString()};"
+                    "--box-bg: #${colorScheme.surfaceContainerHigh.toRgbHexString()};"
                 ).replace(
                     "--box-txt: {COLOR}",
-                    "--box-txt: #${colorScheme.onSurfaceVariant.toRgbHexString()};"
+                    "--box-txt: #${colorScheme.onSurface.toRgbHexString()};"
+                ).replace(
+                    "--hint-txt: {COLOR}",
+                    "--hint-txt: #${colorScheme.onSurfaceVariant.toRgbHexString()};"
+                ).replace(
+                    "--accent: {COLOR}",
+                    "--accent: #${colorScheme.primary.toRgbHexString()};"
                 )
             }
             charset { UTF8 }

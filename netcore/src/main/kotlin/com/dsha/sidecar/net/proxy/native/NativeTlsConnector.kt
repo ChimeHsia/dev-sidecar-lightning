@@ -17,6 +17,7 @@ import javax.net.ssl.X509TrustManager
  */
 fun interface NativeTlsDialer {
     fun connect(raw: Socket, policy: NativeTlsPolicy, handshakeTimeoutMillis: Int): SSLSocket
+    fun snapshot(): NativeTlsDialer = this
 }
 
 /** No global trust store, provider, hostname verifier, or SSL default is changed. */

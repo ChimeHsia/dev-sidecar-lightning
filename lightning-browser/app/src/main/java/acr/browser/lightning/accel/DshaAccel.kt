@@ -2,23 +2,17 @@ package acr.browser.lightning.accel
 
 import android.content.Context
 import android.util.Log
-import android.webkit.WebView
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
-import java.io.File
 import java.util.concurrent.Executors
-import com.dsha.sidecar.net.config.native.*
-import com.dsha.sidecar.net.proxy.native.NativeProxyOptions
-import com.dsha.sidecar.net.proxy.tls.MitmCertificateAuthority
-import com.dsha.sidecar.net.runtime.*
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 
 /**
- * Kotlin MITM runtime owned by the main process and a bound service.
+ * Upstream Go MITM runtime owned by the main process and a bound service.
  * Each WebView process installs its own override; incognito binds the main-process owner.
  */
 object DshaAccel {
@@ -40,9 +34,8 @@ object DshaAccel {
     @Volatile
     private var activeToken = 0L
 
-    private var runtime: NativeRuntime? = null
+    private var runtime: GoCoreRuntime? = null
     private var ownerConnection: ServiceConnection? = null
-    private var remoteFetcher: HttpsRemoteConfigFetcher? = null
 
     @Volatile
     private var appContext: Context? = null
@@ -93,35 +86,20 @@ object DshaAccel {
         try {
             synchronized(preparationLock) {
                 if (!isActive(token)) return
-                val defaults = context.assets.open("native/default-config.json").bufferedReader().use { it.readText() }
-                val store = NativeCoreConfigStore(File(context.filesDir, "native-sidecar"),
-                    File(context.filesDir, "nodejs-project/home/.dev-sidecar"))
-                val config = store.load(defaults)
-                val authority = MitmCertificateAuthority.fromPem(
-                    context.assets.open("dsha_ca.crt").bufferedReader().use { it.readText() },
-                    context.assets.open("dsha_ca.key.pem").bufferedReader().use { it.readText() })
-                val navigation = NativeNavigationRuleStore(
-                    context.assets.open("native/navigation-rules.json").bufferedReader().use { it.readText() },
-                    File(context.getExternalFilesDir(null) ?: context.filesDir, "navigation-rules.json"))
-                val native = NativeRuntime(config, authority, NativeRuntimeOptions(
-                    proxy = NativeProxyOptions(port = PORT, portFallbackCount = 19, workers = 24, queuedConnections = 96,
-                        connectTimeoutMillis = 4_000, handshakeTimeoutMillis = 6_000,
-                        readTimeoutMillis = 20_000, exchangeTimeoutMillis = 60_000),
-                    allowSystemDnsFallback = true, legacyTlsCompatibility = true),
-                    navigationRules = navigation::getRules)
+                val native = GoCoreRuntime(context)
                 synchronized(this) {
                     if (!isActive(token)) { native.close(); return }
                     runtime = native
                 }
-                val bound = native.start()
+                val boundPort = native.start(PORT, 31200)
                 synchronized(this) {
                     if (!isActive(token)) { native.close(); return }
-                    activePort = bound.port
+                    activePort = boundPort
                     coreReady = true
                 }
-                Log.i(TAG, "[android] READY Kotlin 127.0.0.1:$activePort")
+                Log.i(TAG, "[android] READY Go 127.0.0.1:$activePort")
                 refreshProxy(context, token)
-                refreshRemote(store, defaults, token, authority)
+                native.refreshRemote()
             }
         } catch (e: Throwable) {
             Log.e(TAG, "核心启动失败", e)
@@ -131,7 +109,7 @@ object DshaAccel {
 
     @Synchronized
     internal fun nativeOwnerPort(): Int = if (ownsCore && coreReady &&
-        runtime?.state == com.dsha.sidecar.net.runtime.NativeRuntimeState.LISTENING) activePort else 0
+        runtime?.isRunning == true) activePort else 0
 
     @Synchronized
     private fun isActive(token: Long): Boolean = started && activeToken == token
@@ -142,8 +120,6 @@ object DshaAccel {
         coreReady = false
         started = false
         startupGate.fail(token)
-        remoteFetcher?.close()
-        remoteFetcher = null
         val previous = runtime
         runtime = null
         if (previous != null) Thread({ previous.close() }, "dsha-close").start()
@@ -186,53 +162,6 @@ object DshaAccel {
             ownerConnection = null
             if (!ownsCore) failAttempt(activeToken)
         }
-    }
-
-    private fun refreshRemote(store: NativeCoreConfigStore, defaults: String, token: Long,
-        authority: MitmCertificateAuthority) {
-        Thread({
-            val keyStore = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType()).apply {
-                load(null, null)
-                setCertificateEntry("browser-proxy", authority.certificate)
-            }
-            val managers = javax.net.ssl.TrustManagerFactory.getInstance(
-                javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()).apply { init(keyStore) }
-            val context = javax.net.ssl.SSLContext.getInstance("TLS").apply {
-                init(null, managers.trustManagers, null)
-            }
-            val fetcher = HttpsRemoteConfigFetcher(HttpsConfigLimits(
-                connectTimeoutMillis = 4_000, readTimeoutMillis = 6_000, totalTimeoutMillis = 10_000),
-                java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", activePort)), context)
-            synchronized(this) {
-                if (!isActive(token)) { fetcher.close(); return@Thread }
-                remoteFetcher = fetcher
-            }
-            try {
-                val downloads = linkedMapOf<String, ByteArray>()
-                val result = store.repository().reloadWithFetcher(store.documents(defaults),
-                    RemoteConfigFetcher { address, maximum ->
-                        fetcher.fetch(address, maximum).also { bytes ->
-                            downloads[if (address.channel == RemoteChannel.PERSONAL)
-                                "remote_config_personal.json5" else "remote_config.json5"] = bytes
-                        }
-                    })
-                synchronized(preparationLock) {
-                    if (isActive(token) && result is ConfigUpdate.Applied) {
-                        val updated = NativeRuntimeConfig.decode(result.snapshot.configuration)
-                        runtime?.reconfigure(updated)
-                        downloads.forEach { (name, bytes) -> store.write(name, bytes) }
-                        if (downloads.isNotEmpty()) Log.i(TAG, "原生远程规则已更新并缓存，当前请求继续使用原规则")
-                    } else if (result is ConfigUpdate.Rejected) {
-                        Log.w(TAG, "远程规则更新被拒绝，保留当前规则: ${result.error}")
-                    }
-                }
-            } catch (failure: Exception) {
-                Log.w(TAG, "远程规则刷新失败，保留当前规则", failure)
-            } finally {
-                synchronized(this) { if (remoteFetcher === fetcher) remoteFetcher = null }
-                fetcher.close()
-            }
-        }, "dsha-config").start()
     }
 
     /**

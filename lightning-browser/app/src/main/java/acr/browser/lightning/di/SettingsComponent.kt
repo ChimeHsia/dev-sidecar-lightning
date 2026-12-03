@@ -1,6 +1,7 @@
 package acr.browser.lightning.di
 
 import acr.browser.lightning.settings.activity.SettingsActivity
+import acr.browser.lightning.download.FastDownloadsActivity
 import android.app.Activity
 import dagger.BindsInstance
 import dagger.Subcomponent
@@ -22,5 +23,6 @@ interface SettingsComponent {
     }
 
     fun inject(activity: SettingsActivity)
+    fun inject(activity: FastDownloadsActivity)
 
 }

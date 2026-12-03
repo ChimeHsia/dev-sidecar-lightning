@@ -146,9 +146,11 @@ class NativeRuntimeIntegrationTest {
         trust: SSLContext? = null,
         dialer: NativeTlsDialer = NativeTlsConnector(),
         scriptRoutes: NativeRuntimeScriptRoutes? = null,
+        legacyTlsCompatibility: Boolean = false,
     ): NativeRuntime = NativeRuntime.fromDecoded(config, clientCa.authority(),
         NativeRuntimeOptions(proxy = proxyOptions, dnsTimeoutMillis = dnsTimeoutMillis,
-            dnsTransport = SocketDnsLimits(queryTimeoutMillis = 2_000)),
+            dnsTransport = SocketDnsLimits(queryTimeoutMillis = 2_000),
+            legacyTlsCompatibility = legacyTlsCompatibility),
         tlsDialer = dialer, upstreamTrustContext = trust, scriptRoutes = scriptRoutes)
 
     private fun socket(runtime: NativeRuntime): Socket = Socket().apply {
@@ -262,7 +264,7 @@ class NativeRuntimeIntegrationTest {
                     base.connect(raw, policy, timeout)
                 }
                 runtime(decoded(dns, mapOf("browser.test" to rule)), trust = originTrust,
-                    dialer = injected).use { runtime ->
+                    dialer = injected, legacyTlsCompatibility = true).use { runtime ->
                     runtime.start()
                     secure(runtime).use { socket ->
                         send(socket, "GET /source/captured HTTP/1.1\r\nHost: browser.test\r\nCookie: private\r\nConnection: close\r\n\r\n")

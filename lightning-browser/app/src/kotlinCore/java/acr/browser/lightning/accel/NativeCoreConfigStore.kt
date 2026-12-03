@@ -4,7 +4,7 @@ import com.dsha.sidecar.net.config.native.*
 import com.dsha.sidecar.net.runtime.NativeRuntimeConfig
 import java.io.File
 
-/** Copies only bounded configuration documents; old Node files remain available for rollback. */
+/** Paused Kotlin-core adapter; retained outside active source sets for rollback. */
 internal class NativeCoreConfigStore(private val directory: File, private val legacy: File?) {
     init {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create native configuration directory" }

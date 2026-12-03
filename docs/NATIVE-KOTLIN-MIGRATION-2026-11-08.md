@@ -31,7 +31,8 @@
 - org.brotli:dec 0.1.2：纯 Java Brotli 解码。
 - desugar_jdk_libs_nio 2.1.5：minSdk 24 的共享 Java/NIO API 兼容。
 
-独立核心默认严格校验 TLS。浏览器显式开启 legacyTlsCompatibility，保留旧 SNI 伪装规则的上游兼容信任策略；ECH 分支保持严格校验。
+独立核心默认严格校验 TLS。浏览器显式开启 legacyTlsCompatibility；自 [2026-11-15 修复](NATIVE-CORE-REVIEW-FIXES-2026-11-15.md) 起，仅显式免校验配置使用兼容信任策略，SNI 与 verifyHost 不再隐式关闭验证；ECH 分支保持严格校验。
+自 [2026-11-16 目标策略修复](NATIVE-TARGET-POLICY-FIXES-2026-11-16.md) 起，ECH、域名超时随最终 proxy/backup 主机选择；普通上游 TLS 仅在 `allowTls12=true` 时允许 TLS 1.2。
 App 信任范围沿用打包 CA，只对本 App 生效；私钥属于本地开发资产，不入库。首次克隆需准备匹配的
 `assets/dsha_ca.crt`、`assets/dsha_ca.key.pem` 和 `res/raw/dsha_ca.pem`。
 发布构建仍用 debug 签名，本产物用于本地验证。

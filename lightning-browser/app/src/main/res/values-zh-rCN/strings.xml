@@ -326,4 +326,5 @@
     <!-- Search -->
     <string name="search_insert_suggestion">插入搜索建议</string>
     <string name="message_download_failed">无法开始下载，请检查链接、网络和存储权限。</string>
+    <string name="clear_search_query">清空搜索内容</string>
 </resources>

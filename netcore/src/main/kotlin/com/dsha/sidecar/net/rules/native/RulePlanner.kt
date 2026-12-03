@@ -5,6 +5,7 @@ import java.util.Locale
 import com.dsha.sidecar.net.config.ConfigMerge
 import com.dsha.sidecar.net.http.HeaderTransforms
 import com.dsha.sidecar.net.http.RequestRetryPolicy
+import com.dsha.sidecar.net.proxy.http.isToken
 import com.dsha.sidecar.net.rules.HostnameAllMatcher
 import com.dsha.sidecar.net.rules.PathRuleMatcher
 
@@ -70,11 +71,11 @@ class RulePlanner(layers: List<Map<String, Any?>>) {
     fun plan(request: RuleRequest, backupTarget: String? = null): RequestPlan {
         require(request.host.isNotEmpty() && request.host.length <= 8192 &&
             request.path.length <= 8192 && request.scheme in listOf("http", "https") &&
-            request.port in 1..65535 && request.method.matches(Regex("[A-Z]+"))) { "Invalid request metadata" }
+            request.port in 1..65535 && isToken(request.method)) { "Invalid request metadata" }
         val issues = audit.issues.filter { it.hostnamePattern == null }.toMutableList()
         val matchedHost = hostMatcher.matchWithMetadata(request.host)
         val rules = matchedHost?.values.orEmpty()
-        val ech = isEch(request.host)
+        var ech = isEch(request.host)
         val hostCaptures = (rules["matched"] as? List<*>)?.map { it as? String }
         val candidates = linkedMapOf<String, SelectedImplementation>()
         for (key in PlannerJson.keys(rules)) {
@@ -107,6 +108,7 @@ class RulePlanner(layers: List<Map<String, Any?>>) {
         }
         var route: RouteOverride? = null
         var sni: ServerName? = null
+        var useSniDns = false
         var verifyHost: String? = null
         val trustReasons = mutableListOf<TrustReason>()
         if (setting()["verifySsl"] == false) trustReasons.add(TrustReason.SERVER_SETTING)
@@ -119,6 +121,7 @@ class RulePlanner(layers: List<Map<String, Any?>>) {
             sni ?: ServerName.Send(route?.host ?: request.host), verifyHost ?: route?.host ?: request.host,
             if (trustReasons.isEmpty()) TrustMode.VERIFY_CHAIN_AND_HOST else TrustMode.UPSTREAM_COMPAT_UNVERIFIED,
             trustReasons.distinct(),
+            useSniDns,
         )
         for (source in selected.filter { it.priority < 200 }) {
             val config = PlannerJson.obj(rules[source.pathPattern])
@@ -168,17 +171,20 @@ class RulePlanner(layers: List<Map<String, Any?>>) {
                         val proxy = backupTarget ?: text(config["proxy"])
                         val primary = RuleTargets.build(request, currentPath, proxy, config, source)
                         route = RuleTargets.route(primary)
+                        ech = route.scheme == "https" && isEch(route.host)
                         currentPath = route.path
                         headers["host"] = route.authority
                         if (config["verifyHost"] != null && config["verifyHost"] != "") verifyHost = text(config["verifyHost"])
-                        if (PlannerJson.truthy(config["sni"])) {
-                            sni = ServerName.Send(text(config["sni"]))
-                            trustReasons.add(TrustReason.PROXY_INLINE_SNI)
+                        if (config["sni"] != null) {
+                            val value = text(config["sni"])
+                            sni = if (value.isEmpty()) ServerName.Suppress else ServerName.Send(value)
+                            useSniDns = value.isNotEmpty()
                             if (ech) issues.add(PlanningIssue(
                                 IssueKind.ECH_PROXY_SNI_CONFLICT, request.host, source.pathPattern, "proxy.sni",
                                 "Upstream only ignores standalone sni; inline proxy sni conflicts with required ECH",
                             ))
-                        } else if (config["unVerifySsl"] == true) {
+                        }
+                        if (config["unVerifySsl"] == true || config["ssl"] == false) {
                             trustReasons.add(TrustReason.EXPLICIT_UNVERIFY_SSL)
                         }
                         val alternatives = (config["backup"] as? List<*>)?.map { text(it) }.orEmpty()
@@ -193,11 +199,10 @@ class RulePlanner(layers: List<Map<String, Any?>>) {
                         if (config["sni"] != null) {
                             val value = text(config["sni"])
                             sni = if (value.isEmpty()) ServerName.Suppress else ServerName.Send(value)
+                            useSniDns = value.isNotEmpty()
                         }
                         if (config["verifyHost"] != null && config["verifyHost"] != "") verifyHost = text(config["verifyHost"])
-                        if (config["sni"] != "") trustReasons.add(TrustReason.SNI_IMPLEMENTATION)
                         add(RequestAction.Tls(tls()))
-                        break
                     }
                     "unVerifySsl" -> {
                         trustReasons.add(TrustReason.EXPLICIT_UNVERIFY_SSL)

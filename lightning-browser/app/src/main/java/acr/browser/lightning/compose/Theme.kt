@@ -4,12 +4,16 @@ import acr.browser.lightning.AppTheme
 import acr.browser.lightning.R
 import androidx.annotation.StyleRes
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.StateFlow
 
 private val lightScheme = lightColorScheme(
@@ -157,18 +161,20 @@ fun AppTheme.isDark(systemDarkTheme: Boolean): Boolean = when (this) {
     AppTheme.SYSTEM -> systemDarkTheme
 }
 
+private val browserShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
 @Composable
 fun BrowserTheme(
     appThemeStateFlow: StateFlow<AppTheme?>,
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
-//        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-//            val context = LocalContext.current
-//            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-//        }
     val colorScheme = when (val appTheme = appThemeStateFlow.collectAsState().value) {
         null -> null
         else -> appTheme.asColorScheme(darkTheme)
@@ -176,8 +182,10 @@ fun BrowserTheme(
 
     if (colorScheme == null) return
 
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
+        shapes = browserShapes,
         content = content
     )
 }

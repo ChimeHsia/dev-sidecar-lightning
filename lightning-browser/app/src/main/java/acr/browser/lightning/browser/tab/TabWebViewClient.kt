@@ -149,6 +149,7 @@ class TabWebViewClient @AssistedInject constructor(
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
+        view.applyThemeBackground()
         searchQuery = if (!url.isSpecialUrl()) {
             url
         } else {

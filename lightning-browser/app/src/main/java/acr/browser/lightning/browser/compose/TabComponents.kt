@@ -5,18 +5,25 @@ import acr.browser.lightning.R
 import acr.browser.lightning.browser.BrowserComposeState
 import acr.browser.lightning.browser.BrowserPresenter
 import acr.browser.lightning.browser.tab.TabModel
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -32,7 +39,9 @@ fun TabFavicon(icon: TabModel.Favicon, modifier: Modifier = Modifier) {
         )
 
         is TabModel.Favicon.Icon -> Image(
-            modifier = modifier.size(20.dp),
+            modifier = modifier
+                .size(20.dp)
+                .clip(MaterialTheme.shapes.extraSmall),
             bitmap = icon.bitmap,
             contentDescription = null
         )
@@ -48,7 +57,7 @@ fun TabFavicon(icon: TabModel.Favicon, modifier: Modifier = Modifier) {
 
 @Composable
 fun TabCloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    IconButton(modifier = modifier, onClick = onClick) {
+    IconButton(modifier = modifier, onClick = onClick, shapes = IconButtonDefaults.shapes()) {
         Icon(
             modifier = Modifier.size(18.dp),
             painter = painterResource(R.drawable.ic_close),
@@ -65,52 +74,66 @@ fun TabSheetToolbar(
 ) {
     Row(
         modifier = modifier
-            .height(64.dp)
-            .fillMaxWidth(),
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        IconButton(
+        ToolbarIconButton(
+            icon = R.drawable.ic_arrow_back,
+            description = R.string.action_back,
             enabled = browserViewState.isBackEnabled,
             onClick = { presenter.onEvent(BrowserUiEvent.BackClick) }
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_arrow_back),
-                contentDescription = stringResource(R.string.action_back)
-            )
-        }
-        IconButton(
+        )
+        ToolbarIconButton(
+            icon = R.drawable.ic_arrow_forward,
+            description = R.string.action_forward,
             enabled = browserViewState.isForwardEnabled,
             onClick = { presenter.onEvent(BrowserUiEvent.ForwardClick) }
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_arrow_forward),
-                contentDescription = stringResource(R.string.action_forward)
-            )
-        }
-        IconButton(onClick = { presenter.onEvent(BrowserUiEvent.HomeClick) }) {
-            Icon(
-                painter = painterResource(R.drawable.ic_home),
-                contentDescription = stringResource(R.string.home)
-            )
-        }
-        IconButton(onClick = { presenter.onEvent(BrowserUiEvent.ToolsClick) }) {
-            Icon(
-                painter = painterResource(R.drawable.ic_build),
-                contentDescription = stringResource(R.string.dialog_tools_title)
-            )
-        }
+        )
+        ToolbarIconButton(
+            icon = R.drawable.ic_home,
+            description = R.string.home,
+            onClick = { presenter.onEvent(BrowserUiEvent.HomeClick) }
+        )
+        ToolbarIconButton(
+            icon = R.drawable.ic_build,
+            description = R.string.dialog_tools_title,
+            onClick = { presenter.onEvent(BrowserUiEvent.ToolsClick) }
+        )
         IconButton(
             enabled = browserViewState.isBookmarkEnabled,
+            shapes = IconButtonDefaults.shapes(),
             onClick = { presenter.onEvent(BrowserUiEvent.StarClick) }
         ) {
             BookmarkIcon(browserViewState.isBookmarked)
         }
-        IconButton(onClick = { presenter.onEvent(BrowserUiEvent.NewTabClick) }) {
+        FilledTonalIconButton(
+            shapes = IconButtonDefaults.shapes(),
+            onClick = { presenter.onEvent(BrowserUiEvent.NewTabClick) }
+        ) {
             Icon(
                 painter = painterResource(R.drawable.ic_add),
                 contentDescription = stringResource(R.string.action_new_tab)
             )
         }
+    }
+}
+
+@Composable
+private fun ToolbarIconButton(
+    @DrawableRes icon: Int,
+    @StringRes description: Int,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    IconButton(enabled = enabled, shapes = IconButtonDefaults.shapes(), onClick = onClick) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = stringResource(description)
+        )
     }
 }

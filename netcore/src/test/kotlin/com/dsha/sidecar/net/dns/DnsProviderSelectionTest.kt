@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DnsProviderSelectionTest {
+    @Test fun `SNI default DNS never overrides explicit routing or ECH`() {
+        val catalog = DnsProviderConfig.normalize(providers)
+        val selection = DnsProviderSelection(catalog,
+            mapping = mapOf("mapped.test" to mapOf("dnsName" to "local")),
+            preSetIpList = mapOf("preset.test" to listOf("127.0.0.1")),
+            ech = mapOf("domains" to listOf("ech.test"), "dns" to "local"))
+        assertNull(selection.select("plain.test"))
+        assertEquals(DnsProviderChoice("provider:cloudflare"), selection.select("plain.test", forSni = true))
+        assertEquals(DnsProviderChoice("provider:local"), selection.select("mapped.test", forSni = true))
+        assertEquals(DnsProviderChoice("builtin:PreSet"), selection.select("preset.test", forSni = true))
+        assertEquals(DnsProviderChoice("provider:local"), selection.select("ech.test", forSni = true))
+    }
+
     private val providers = linkedMapOf<String, Any?>(
         "cloudflare" to mapOf("server" to "1.1.1.1", "family" to 6, "forSNI" to true),
         "local" to mapOf("server" to "127.0.0.1"),

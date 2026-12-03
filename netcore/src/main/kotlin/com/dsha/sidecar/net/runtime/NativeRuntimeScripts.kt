@@ -48,6 +48,17 @@ class NativeRuntimeScripts(
         enabled: Boolean,
     ): NativePreparedResponse? {
         if (!enabled || request.method == "HEAD" || head.status in setOf(204, 205, 304)) return null
+        if (head.status == 206 || head.headers.values("Trailer").isNotEmpty() ||
+            head.headers.values("Content-Range").isNotEmpty() ||
+            head.headers.values("Cache-Control").any { value ->
+                value.split(',').any { it.trim().equals("no-transform", true) }
+            }) return null
+        val type = head.headers.values("Content-Type").firstOrNull().orEmpty()
+        val charsets = Regex("charset\\s*=\\s*[\"']?([^;\\s\"']+)", RegexOption.IGNORE_CASE)
+            .findAll(type).map { it.groupValues[1].lowercase(Locale.ROOT) }.toList()
+        if (charsets.size > 1 || charsets.any { it !in setOf("utf-8", "utf8", "us-ascii") }) return null
+        val encoding = head.headers.values("Content-Encoding").firstOrNull()?.lowercase(Locale.ROOT)
+        if (encoding !in listOf(null, "", "identity", "gzip", "deflate", "br")) return null
         val actions = plan.responseSteps.mapNotNull { it.action as? ResponseAction.ScriptInjection }
         if (actions.isEmpty()) return null
         val actionHead = ActionResponseHead(head.status, head.headers.fields.map {
@@ -64,12 +75,10 @@ class NativeRuntimeScripts(
                 ?: action.tampermonkeyScript
             planner.plan(request, actionHead, action.copy(script = script, tampermonkeyScript = bootstrap), true)
         }
-        ready.filterIsInstance<ScriptTagDecision.Blocked>().firstOrNull()?.let {
-            throw ScriptInjectionException(it.problem)
-        }
+        if (ready.any { it is ScriptTagDecision.Blocked }) return null
         val tags = ready.filterIsInstance<ScriptTagDecision.Ready>()
         if (tags.isEmpty()) return null
-        val bytes = entity.read(limits.maximumEncodedBytes)
+        val bytes = entity.readIfFits(limits.maximumEncodedBytes) ?: return null
         // The injector validates the original head/length against the complete dechunked entity.
         val merged = ScriptTagDecision.Ready(tags.joinToString("") { it.headText },
             tags.flatMap { it.notices }, tags.flatMap { it.diagnosticHeaders },
@@ -79,15 +88,17 @@ class NativeRuntimeScripts(
                 head.copy(headers = Http1Headers(prepared.response.head.headers.map {
                     Http1Header(it.name, " " + it.value)
                 })), prepared.response.bodyBytes())
-            is ScriptResponseDecision.Blocked -> throw ScriptInjectionException(prepared.problem)
-            is ScriptResponseDecision.PassThrough -> NativePreparedResponse(
-                head.copy(headers = Http1Headers(prepared.head.headers.filterNot {
-                    it.name.equals("Transfer-Encoding", true) || it.name.equals("Trailer", true) ||
-                        it.name.equals("Content-Length", true)
-                }.map { Http1Header(it.name, " " + it.value) } +
-                    Http1Header("Content-Length", " ${bytes.size}"))), bytes)
+            is ScriptResponseDecision.Blocked -> unchanged(head, bytes)
+            is ScriptResponseDecision.PassThrough -> unchanged(head, bytes)
         }
     }
+
+    private fun unchanged(head: Http1ResponseHead, bytes: ByteArray): NativePreparedResponse =
+        NativePreparedResponse(
+            head.copy(headers = Http1Headers(head.headers.fields.filterNot {
+                it.name.equals("Transfer-Encoding", true) || it.name.equals("Trailer", true) ||
+                    it.name.equals("Content-Length", true)
+            } + Http1Header("Content-Length", " ${bytes.size}"))), bytes)
 
     private fun localReference(value: String): String =
         if (value.startsWith("https:") || value.startsWith("http:"))

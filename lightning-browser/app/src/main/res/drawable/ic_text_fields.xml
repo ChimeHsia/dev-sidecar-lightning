@@ -7,6 +7,6 @@
     <group android:translateY="960">
         <path
             android:fillColor="@android:color/white"
-            android:pathData="M290-160v-540H80v-100h520v100H390v540H290Zm360 0v-340H520v-100h360v100H750v340H650Z" />
+            android:pathData="M272.59-152.59V-680h-200v-127.41H600V-680H400v527.41H272.59Zm367.41 0v-320H520V-600h367.41v127.41h-120v320H640Z" />
     </group>
 </vector>

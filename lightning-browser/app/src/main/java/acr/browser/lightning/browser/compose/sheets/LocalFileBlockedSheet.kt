@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,7 +37,6 @@ fun LocalFileBlockedSheet(
 
     ModalBottomSheet(
         onDismissRequest = { onConfirmed(false) },
-        dragHandle = {},
         sheetState = sheetState
     ) {
         Row(
@@ -70,6 +70,7 @@ fun LocalFileBlockedSheet(
             horizontalArrangement = Arrangement.End
         ) {
             Button(
+                shapes = ButtonDefaults.shapes(),
                 modifier = Modifier
                     .padding(end = 16.dp),
                 onClick = {
@@ -83,6 +84,7 @@ fun LocalFileBlockedSheet(
                 Text(stringResource(R.string.action_cancel))
             }
             Button(
+                shapes = ButtonDefaults.shapes(),
                 modifier = Modifier
                     .padding(end = 16.dp),
                 onClick = {

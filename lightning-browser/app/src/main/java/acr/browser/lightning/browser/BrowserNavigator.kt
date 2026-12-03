@@ -76,6 +76,10 @@ class BrowserNavigator @Inject constructor(
         }
     }
 
+    override fun openDownloads() {
+        activity.startActivity(Intent(activity, acr.browser.lightning.download.FastDownloadsActivity::class.java))
+    }
+
     override fun backgroundBrowser() {
         if (incognitoMode) {
             appCoroutineScope.launch {

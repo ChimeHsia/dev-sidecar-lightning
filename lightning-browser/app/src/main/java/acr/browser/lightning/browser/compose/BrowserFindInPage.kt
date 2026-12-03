@@ -4,20 +4,24 @@ import acr.browser.lightning.BrowserUiEvent
 import acr.browser.lightning.R
 import acr.browser.lightning.browser.BrowserComposeState
 import acr.browser.lightning.browser.BrowserPresenter
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults.indicatorLine
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -36,50 +41,52 @@ fun BrowserFindInPage(
     presenter: BrowserPresenter,
 ) {
     val findInPage = browserViewState.findInPage ?: return
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .height(BrowserToolbarRowHeight)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        IconButton(
+            shapes = IconButtonDefaults.shapes(),
+            onClick = { presenter.onEvent(BrowserUiEvent.FindInPageDismissed) }
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_close),
+                contentDescription = null
+            )
+        }
         Row(
-            Modifier
-                .fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { presenter.onEvent(BrowserUiEvent.FindInPageDismissed) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_close),
-                    contentDescription = "test"
-                )
-            }
             var text by remember { mutableStateOf(findInPage) }
-            val interactionSource = remember { MutableInteractionSource() }
             BasicTextField(
                 modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .fillMaxWidth()
-                    .weight(1f, false)
-                    .indicatorLine(
-                        enabled = true,
-                        isError = false,
-                        interactionSource = interactionSource
-                    ),
+                    .weight(1f)
+                    .padding(start = 18.dp, end = 8.dp),
                 value = text,
                 onValueChange = {
                     text = it
                     presenter.onEvent(BrowserUiEvent.FindInPage(it))
                 },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurface
                 ),
                 singleLine = true,
-                interactionSource = interactionSource,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurfaceVariant),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox = { innerTextField ->
                     Box {
                         if (text.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.action_find),
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -87,19 +94,33 @@ fun BrowserFindInPage(
                     }
                 }
             )
-            IconButton(onClick = { presenter.onEvent(BrowserUiEvent.FindInPagePrevious) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_action_collapse),
-                    contentDescription = "test"
-                )
+            VerticalDivider(
+                modifier = Modifier.height(20.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            FindStepButton(R.drawable.ic_action_collapse) {
+                presenter.onEvent(BrowserUiEvent.FindInPagePrevious)
             }
-            IconButton(onClick = { presenter.onEvent(BrowserUiEvent.FindInPageNext) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_action_expand),
-                    contentDescription = "test"
-                )
+            FindStepButton(R.drawable.ic_action_expand) {
+                presenter.onEvent(BrowserUiEvent.FindInPageNext)
             }
         }
-        HorizontalDivider()
+    }
+}
+
+@Composable
+private fun FindStepButton(@DrawableRes icon: Int, onClick: () -> Unit) {
+    IconButton(
+        modifier = Modifier
+            .width(40.dp)
+            .fillMaxHeight(),
+        shapes = IconButtonDefaults.shapes(),
+        onClick = onClick
+    ) {
+        Icon(
+            modifier = Modifier.size(20.dp),
+            painter = painterResource(icon),
+            contentDescription = null
+        )
     }
 }

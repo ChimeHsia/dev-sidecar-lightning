@@ -1,6 +1,8 @@
 package acr.browser.lightning.compose
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 
 val primaryLight = Color(0xFF0059BB)
@@ -115,3 +117,7 @@ val surfaceContainerHighestDarkHighContrast = Color(0xFF000000)
  * Converts a [Color] to an RGB Hex String.
  */
 fun Color.toRgbHexString(): String = toArgb().toHexString().substring(2)
+
+/** The MD3 pressed state layer (onSurface at 10%) flattened onto [container]. */
+fun ColorScheme.pressedOver(container: Color): Color =
+    onSurface.copy(alpha = 0.1f).compositeOver(container)

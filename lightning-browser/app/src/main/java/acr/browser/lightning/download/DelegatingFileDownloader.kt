@@ -8,7 +8,7 @@ import javax.inject.Inject
  */
 class DelegatingFileDownloader @Inject constructor(
     private val dataImageFileDownloader: DataImageFileDownloader,
-    private val defaultFileDownloader: DefaultFileDownloader
+    private val defaultFileDownloader: FastFileDownloader
 ) : FileDownloader {
 
     override suspend fun download(pendingDownload: PendingDownload) {

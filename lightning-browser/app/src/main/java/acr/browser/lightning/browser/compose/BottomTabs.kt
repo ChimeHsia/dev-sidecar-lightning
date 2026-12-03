@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -41,8 +40,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.FrameRateCategory
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +71,7 @@ fun BottomTabs(
     lazyListState: LazyListState,
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -89,7 +93,7 @@ fun BottomTabs(
                 factory = { frameLayout },
                 modifier = Modifier
                     .imeInsetsPadding(
-                        extraOffset = (-56).dp,
+                        extraOffset = -BrowserToolbarHeight,
                         innerPadding = innerPadding,
                     )
                     .fillMaxSize()
@@ -111,17 +115,17 @@ fun BottomTabNavigationBar(
     presenter: BrowserPresenter,
     suggestionsModel: SuggestionsModel,
 ) {
-    Column(
-        modifier = Modifier.height(56.dp)
+    Box(
+        modifier = Modifier
+            .height(BrowserToolbarHeight)
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
-        Box(
-            contentAlignment = Alignment.TopCenter
-        ) {
-            HorizontalDivider()
-            BrowserProgressIndicator(browserViewState)
-        }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .height(BrowserToolbarRowHeight)
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             BrowserSearchBar(browserViewState, presenter, suggestionsModel)
@@ -130,6 +134,7 @@ fun BottomTabNavigationBar(
             }
             BrowserOverflowMenu(presenter, browserViewState)
         }
+        BrowserProgressIndicator(browserViewState, Modifier.align(Alignment.TopCenter))
     }
 }
 
@@ -148,31 +153,28 @@ fun TabsBottomSheet(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showBottomSheet by remember { mutableStateOf(browserViewState.openTabs) }
-    if (showBottomSheet != browserViewState.openTabs) {
-        if (showBottomSheet) {
-            LaunchedEffect(null) {
-                sheetState.hide()
-                showBottomSheet = false
-            }
-        } else {
-            showBottomSheet = true
-            LaunchedEffect(null) {
-                sheetState.show()
-            }
-        }
+    val latestOpen by rememberUpdatedState(browserViewState.openTabs)
+    // A new open request cancels an in-flight hide before it can remove the sheet.
+    LaunchedEffect(sheetState) {
+        synchronizeBottomSheetVisibility(
+            requests = snapshotFlow { latestOpen },
+            setMounted = { showBottomSheet = it },
+            show = { sheetState.show() },
+            hide = { sheetState.hide() },
+        )
     }
     if (!showBottomSheet) return
     ModalBottomSheet(
-        dragHandle = {},
+        modifier = Modifier.preferredFrameRate(FrameRateCategory.High),
         sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         onDismissRequest = { presenter.onEvent(BrowserUiEvent.TabDrawerMoved(isOpen = false)) }
     ) {
-        TabSheetToolbar(browserViewState, presenter)
         LazyRow(
-            modifier = Modifier.height(200.dp),
+            modifier = Modifier.height(212.dp),
             state = lazyListState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             itemsIndexed(
                 items = browserViewState.tabs,
@@ -181,19 +183,25 @@ fun TabsBottomSheet(
             ) { index, tab ->
                 Column(
                     modifier = Modifier
-                        .width(150.dp)
+                        .width(156.dp)
                         .animateItem(
                             fadeInSpec = null,
                             fadeOutSpec = null
                         )
                         .clip(MaterialTheme.shapes.medium)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .background(
+                            if (tab.isSelected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            }
+                        )
                         .combinedClickable(
                             onClick = { presenter.onEvent(BrowserUiEvent.TabClick(index)) },
                             onLongClick = { presenter.onEvent(BrowserUiEvent.TabLongClick(index)) }
                         )
                         .optionalBorder(tab.isSelected)
-                        .padding(start = 8.dp, end = 4.dp, bottom = 8.dp)
+                        .padding(start = 12.dp, end = 2.dp, bottom = 6.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -207,6 +215,11 @@ fun TabsBottomSheet(
                                 .padding(start = 8.dp)
                                 .weight(1f),
                             style = MaterialTheme.typography.labelLarge,
+                            color = if (tab.isSelected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             text = tab.title
@@ -219,7 +232,7 @@ fun TabsBottomSheet(
                         remember {
                             listOf(
                                 TopCropTransformation,
-                                RoundedCornersTransformation(8.dp.toPx())
+                                RoundedCornersTransformation(10.dp.toPx())
                             )
                         }
                     }
@@ -236,6 +249,7 @@ fun TabsBottomSheet(
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
+                            .padding(end = 4.dp)
                             .fillMaxSize()
                             .background(
                                 color = MaterialTheme.colorScheme.surface,
@@ -246,6 +260,11 @@ fun TabsBottomSheet(
                 }
             }
         }
+        TabSheetToolbar(
+            browserViewState,
+            presenter,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
     }
 }
 

@@ -11,6 +11,7 @@ import acr.browser.lightning.search.SuggestionsModel
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,9 +29,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -104,31 +105,37 @@ fun DrawerTabs(
         gesturesEnabled = drawerState.isOpen || drawerState.isAnimationRunning,
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.widthIn(max = 300.dp)) {
+            ModalDrawerSheet(modifier = Modifier.widthIn(max = 320.dp)) {
                 Row(
                     modifier = Modifier
-                        .height(64.dp)
+                        .height(72.dp)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { presenter.onEvent(BrowserUiEvent.TabMenuClick) }) {
+                    Text(
+                        modifier = Modifier
+                            .padding(start = 12.dp)
+                            .weight(1f),
+                        text = stringResource(R.string.tabs),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    IconButton(
+                        shapes = IconButtonDefaults.shapes(),
+                        onClick = { presenter.onEvent(BrowserUiEvent.TabMenuClick) }
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_tab),
                             contentDescription = stringResource(R.string.tabs)
                         )
                     }
-                    Text(
-                        modifier = Modifier.padding(start = 8.dp),
-                        text = stringResource(R.string.tabs),
-                        style = MaterialTheme.typography.titleMedium
-                    )
                 }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxHeight()
                         .weight(1f, false),
-                    state = lazyListState
+                    state = lazyListState,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     itemsIndexed(
                         items = browserViewState.tabs,
@@ -184,12 +191,12 @@ fun DrawerTabs(
                         }
                     }
                 }
-                HorizontalDivider()
                 TabSheetToolbar(browserViewState, presenter)
             }
         }
     ) {
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { innerPadding ->
             BrowserStatusBar(
@@ -201,7 +208,7 @@ fun DrawerTabs(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                val heightDp = remember { 56.dp }
+                val heightDp = remember { BrowserToolbarHeight }
                 val height = with(LocalDensity.current) {
                     remember { heightDp.roundToPx() }
                 }
@@ -266,16 +273,19 @@ fun TopTabNavigationBar(
     presenter: BrowserPresenter,
     suggestionsModel: SuggestionsModel,
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .height(height)
             .offset {
                 IntOffset(0, offset.intValue)
             }
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .height(BrowserToolbarRowHeight)
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TabCountButton(browserViewState) {
@@ -284,11 +294,6 @@ fun TopTabNavigationBar(
             BrowserSearchBar(browserViewState, presenter, suggestionsModel)
             BrowserOverflowMenu(presenter, browserViewState)
         }
-        Box(
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            BrowserProgressIndicator(browserViewState)
-            HorizontalDivider()
-        }
+        BrowserProgressIndicator(browserViewState, Modifier.align(Alignment.BottomCenter))
     }
 }

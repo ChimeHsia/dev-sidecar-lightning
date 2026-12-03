@@ -387,6 +387,57 @@ class NativeProxyCompatibilityTest {
         }
     }
 
+    @Test fun idleUpgradeDoesNotOccupyTheOnlyHttpWorker() {
+        RawOrigin { origin ->
+            val request = head(origin.getInputStream())
+            if (request.line.contains("/upgrade")) {
+                write(origin, SWITCH + "\r\n")
+                assertEquals(-1, origin.getInputStream().read())
+            } else final(origin.getOutputStream(), 200, "ordinary-request")
+        }.use { origin ->
+            proxy(origin, workers = 1).use { proxy ->
+                client(proxy).use { upgraded ->
+                    write(upgraded, websocketRequest("/upgrade"))
+                    assertEquals(101, head(upgraded.getInputStream()).status)
+                    client(proxy).use { ordinary ->
+                        write(ordinary, "GET /ordinary HTTP/1.1\r\nHost: browser.test\r\nConnection: close\r\n\r\n")
+                        val response = head(ordinary.getInputStream())
+                        assertEquals(200, response.status)
+                        assertEquals("ordinary-request", body(ordinary, response))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun streamingAndBufferedUploadsOutliveTheExchangeBudgetWhileMakingProgress() {
+        for (buffered in listOf(false, true)) RawOrigin { origin ->
+            head(origin.getInputStream())
+            assertEquals("abcdefghijkl", exact(origin.getInputStream(), 12).toString(Charsets.US_ASCII))
+            final(origin.getOutputStream(), 200, "complete")
+        }.use { origin ->
+            val policy = object : NativeExchangePolicy {
+                override fun replayBodyLimit(request: NativeProxyRequest): Int =
+                    if (buffered) 64 else 0
+            }
+            NativeProxyServer(RouteResolver { NativeProxyRoute(origin.address) }, clientLeaves,
+                NativeProxyOptions(workers = 1, exchangeTimeoutMillis = 300, readTimeoutMillis = 500),
+                exchangePolicy = policy).use { proxy ->
+                proxy.start()
+                client(proxy).use { socket ->
+                    write(socket, "POST /upload HTTP/1.1\r\nHost: browser.test\r\nContent-Length: 12\r\n\r\n")
+                    for (value in "abcdefghijkl") {
+                        write(socket, value.toString())
+                        Thread.sleep(80)
+                    }
+                    val response = head(socket.getInputStream())
+                    assertEquals(200, response.status)
+                    assertEquals("complete", body(socket, response))
+                }
+            }
+        }
+    }
+
     @Test fun immediate413IsDeliveredWhileFixedUploadIsPausedAndWorkersAreReusable() {
         val received = AtomicInteger()
         RawOrigin { origin ->

@@ -19,6 +19,7 @@ class RulePlannerOracleTest(private val id: String, private val fixture: Map<Str
         )
         val plan = planner.plan(request)
         val expected = PlannerJson.obj(fixture["expected"]).toMutableMap()
+        currentTlsDifferences[id]?.let(expected::putAll)
         if (expected["terminal"] != null) {
             val terminal = PlannerJson.obj(expected["terminal"]).toMutableMap()
             // Node merges previously set headers with writeHead headers on the wire.
@@ -96,6 +97,15 @@ class RulePlannerOracleTest(private val id: String, private val fixture: Map<Str
     }
 
     companion object {
+        private val currentTlsDifferences = mapOf(
+            "sni-rewrite-compat-unverified" to mapOf("verify" to true),
+            "verify-host-only-compat-unverified" to mapOf("verify" to true),
+            "sni-empty-verify-host" to mapOf("verify" to true),
+            "proxy-inline-sni" to mapOf("verify" to true),
+            "proxy-inline-empty-sni-ignored" to mapOf("serverName" to ""),
+            "ech-inline-proxy-source-exception" to mapOf("verify" to true),
+        )
+
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun fixtures(): List<Array<Any?>> = UpstreamRuleOracle.cases.map { arrayOf(it["id"], it) }

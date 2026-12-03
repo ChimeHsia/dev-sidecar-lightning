@@ -657,11 +657,7 @@ class BrowserPresenter @Inject constructor(
                 tabType = TabModel.Type.POP_UP
             )
 
-            MenuSelection.DOWNLOADS -> createNewTabAndSelect(
-                tabInitializer = downloadPageInitializer,
-                shouldSelect = true,
-                tabType = TabModel.Type.POP_UP
-            )
+            MenuSelection.DOWNLOADS -> navigator.openDownloads()
 
             MenuSelection.FIND -> {
                 currentTab?.find("")

@@ -1,0 +1,29 @@
+aria2 download engine (separate executable, JSON-RPC integration)
+License: GNU GPL version 2 or later; see COPYING.
+
+Android arm64 aria2 1.37.0 release, with debug symbols removed by NDK 30 llvm-strip:
+https://github.com/devgianlu/aria2-android/releases/tag/v1.37.0
+SHA-256 (original): dbfd705d437b6fe58a897b83bfafa07cd90972a369269bc2392a29e30fc7389a
+SHA-256 (stripped): 1e91023d2a44f299fcc8ebc65b558323a677ba3acdfb893929342d18ddbb1073
+
+Corresponding source and Android build scripts (including all dependency submodules):
+https://github.com/devgianlu/aria2-android/tree/cc955066157e587c8bb09816901f61227e80e82f
+aria2: https://github.com/aria2/aria2/tree/02f2d0d8472b3c38c29b4dba8c75ebd5fdd2899a
+c-ares: https://github.com/c-ares/c-ares/tree/2aa086f822aad5017a6f2061ef656f237a62d0ed
+libexpat: https://github.com/libexpat/libexpat/tree/a28238bdeebc087071777001245df1876a11f5ee
+libssh2: https://github.com/libssh2/libssh2/tree/635caa90787220ac3773c1d5ba11f1236c22eae8
+OpenSSL: https://github.com/openssl/openssl/tree/89cd17a031e022211684eb7eb41190cf1910f9fa
+zlib: https://github.com/madler/zlib/tree/cacf7f1d4e3d44d871b605da3b647f07d718623f
+
+Build: clone the Android build repository recursively at the listed revision,
+initialize its pinned submodules, then run build_all.sh as documented upstream.
+The browser does not modify aria2 or these dependency sources.
+The APK also ships the OpenSSL 3.0.0 legacy provider from the same pinned source,
+statically linked to its matching libcrypto and packaged as libcrypto_legacy.so.
+Its Apache-2.0 license is included in OPENSSL-LICENSE.txt. Build it with
+scripts/build-aria2-openssl.sh using NDK 30.0.16248370, Perl and GNU Make;
+scripts/aria2.lock.json records the source archive and stripped module hashes.
+The browser sets OPENSSL_MODULES for the aria2 child process, with legacy.so
+linked to the module extracted by Android into the APK's native library directory.
+For redistribution, accompany the executable with the corresponding source and
+build scripts as required by its licenses; URLs here identify their exact versions.

@@ -2,11 +2,16 @@
 
 ## Project Structure
 
+- Current direction (2026-11-27): Kotlin network-core rewriting is paused. The browser uses the pinned upstream `Blue-Frontier/ds-core-go` AAR through `lightning-browser/go-core/`. See `docs/GO-CORE-INTEGRATION-2026-11-27.md`; older native/Kotlin instructions below describe the retained implementation.
+
 - `lightning-browser/` is the primary Android application and a separate Gradle build. Kotlin sources, Android resources, and JVM tests are under `app/src/main/` and `app/src/test/`.
 - Root-level `app/` is the earlier reference shell. `netcore/` contains the shared native network core, compiled into the browser by `lightning-browser/native-core/`; `netcore/src/test/` contains networking regression tests.
 - `port/` exports native default data and retains the historical Node payload tools. `patches/` contains comparison patches. See `docs/NATIVE-KOTLIN-MIGRATION-2026-11-08.md` for current integration; `PORT.md` describes the historical Node path.
 
 ## Build, Test, and Development
+
+- Build the active Go core first with `scripts/build-go-core.ps1` (Go, JDK 21, Android SDK/NDK); the source revision is pinned in `scripts/go-core.lock.json`. Generated AARs and upstream checkouts remain ignored.
+- Verify current APKs with `python scripts/verify-go-browser-apk.py --apk <apk>`. The older native verifier specifically expects the paused Kotlin core and is not applicable to Go APKs.
 
 Use JDK 21 and the Android SDK. Check the machine-specific JDK path in `gradle.properties` and SDK configuration in `local.properties`.
 

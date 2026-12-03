@@ -41,6 +41,11 @@ class UrlHandler @Inject constructor(
         url: String,
         headers: Map<String, String>
     ): Boolean {
+        if (url.startsWith("magnet:", ignoreCase = true)) {
+            activity.startActivity(Intent(activity, acr.browser.lightning.download.FastDownloadsActivity::class.java)
+                .putExtra("url", url))
+            return true
+        }
         if (!openAvailableAppsEnabled || incognitoMode) {
             // If we are in incognito, immediately load, we don't want the url to leave the app
             return continueLoadingUrl(view, url, headers)

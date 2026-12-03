@@ -209,9 +209,11 @@ class Http1Reader(
     private val limits: Http1Limits = Http1Limits(),
     bufferInput: Boolean = true,
 ) {
-    private val input: InputStream = if (bufferInput) BufferedInputStream(input, limits.bufferBytes) else input
+    private var input: InputStream = if (bufferInput) BufferedInputStream(input, limits.bufferBytes) else input
     private var pending: Http1BodyFraming? = null
     private var unavailable = false
+
+    internal fun canReuse(): Boolean = !unavailable && pending == null && input.available() == 0
 
     fun readRequest(): Http1Request? = guarded {
         requireReady()
@@ -233,6 +235,60 @@ class Http1Reader(
             if (framing == Http1BodyFraming.CloseDelimited) unavailable = true
             result
         }
+
+    fun readBodyIfFits(maximumBytes: Int): ByteArray? {
+        require(maximumBytes in 1..16_777_216)
+        check(!unavailable) { "Reader is unavailable" }
+        val framing = pending ?: throw IllegalStateException("No pending message")
+        if (framing is Http1BodyFraming.Fixed && framing.length > maximumBytes) return null
+        check(framing != Http1BodyFraming.Handoff)
+        val original = input
+        val recorded = ByteArrayOutputStream()
+        val body = ByteArrayOutputStream()
+        val maximumWireBytes = maximumBytes + 65_536
+        val recording = object : InputStream() {
+            override fun read(): Int {
+                if (recorded.size() == maximumWireBytes) throw BodyInspectionLimit()
+                return original.read().also { if (it >= 0) recorded.write(it) }
+            }
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (length == 0) return 0
+                val remaining = maximumWireBytes - recorded.size()
+                if (remaining == 0) throw BodyInspectionLimit()
+                return original.read(buffer, offset, minOf(length, remaining)).also {
+                    if (it > 0) recorded.write(buffer, offset, it)
+                }
+            }
+        }
+        var completed = false
+        try {
+            val result = Http1BodyCodec.transfer(recording, object : OutputStream() {
+                override fun write(value: Int) {
+                    if (body.size() == maximumBytes) throw BodyInspectionLimit()
+                    body.write(value)
+                }
+                override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                    if (length > maximumBytes - body.size()) throw BodyInspectionLimit()
+                    body.write(buffer, offset, length)
+                }
+            }, framing, limits, Http1ChunkMode.DECODE)
+            if (result.trailers.fields.isNotEmpty()) return null
+            completed = true
+            pending = null
+            if (framing == Http1BodyFraming.CloseDelimited) unavailable = true
+            return body.toByteArray()
+        } catch (_: BodyInspectionLimit) {
+            return null
+        } catch (failure: java.io.IOException) {
+            unavailable = true
+            throw failure
+        } finally {
+            if (!completed && !unavailable) input = java.io.SequenceInputStream(
+                java.io.ByteArrayInputStream(recorded.toByteArray()), original)
+        }
+    }
+
+    private class BodyInspectionLimit : RuntimeException()
 
     /** Transfers ownership, including any bytes already buffered by this reader. */
     fun handoff(): InputStream {
